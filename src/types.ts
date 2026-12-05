@@ -8,6 +8,7 @@ export interface Cell {
   source: string;
   output?: string;
   status?: CellStatus;
+  elapsedMs?: number;
 }
 
 export interface TauDocument {
@@ -22,6 +23,7 @@ export interface RunResult {
   stderr: string;
   success: boolean;
   timed_out: boolean;
+  cancelled?: boolean;
   pdf_path?: string;
 }
 

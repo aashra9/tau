@@ -9,6 +9,7 @@ import {
 import {
   Braces,
   ChevronDown,
+  ChevronRight,
   ChevronUp,
   ClipboardCopy,
   CopyPlus,
@@ -19,11 +20,15 @@ import {
   Loader2,
   MoreHorizontal,
   Play,
+  Square,
   Terminal,
   Trash2,
+  WrapText,
 } from 'lucide-react';
-import type { Cell } from '../types';
-import { CELL_LABELS, cellEditorLabel } from '../lib/document';
+import type { Cell, CellKind } from '../types';
+import { CELL_KINDS, CELL_LABELS, cellEditorLabel } from '../lib/document';
+import { parseAnsi } from '../lib/ansi';
+import { diagnosticOffset, parseLeanDiagnostics } from '../lib/lean';
 import { CellIcon } from './CellIcon';
 import { LatexPreview, MarkdownPreview } from './Previews';
 
@@ -35,18 +40,32 @@ interface CellCardProps {
   total: number;
   busy: boolean;
   dragging: boolean;
+  active: boolean;
+  readingMode: boolean;
   onSourceChange: (id: string, source: string) => void;
   onRun: (cell: Cell) => void;
+  onCancel: (cell: Cell) => void;
   onCompile: (cell: Cell) => void;
   onDelete: (id: string) => void;
   onDragStart: (id: string) => void;
   onDragEnd: () => void;
   onDropOn: (id: string, position: DropPosition) => void;
   onDuplicate: (id: string) => void;
+  onChangeKind: (id: string, kind: CellKind) => void;
   onClearOutput: (id: string) => void;
   onCopySource: (text: string) => void;
   onCopyOutput: (text: string) => void;
+  onFocusCell: (id: string) => void;
   registerEditor: (id: string, node: HTMLTextAreaElement | null) => void;
+  registerCard: (id: string, node: HTMLElement | null) => void;
+}
+
+function formatDuration(ms: number): string {
+  if (ms < 1000) return `${Math.round(ms)} ms`;
+  if (ms < 60_000) return `${(ms / 1000).toFixed(2)} s`;
+  const minutes = Math.floor(ms / 60_000);
+  const seconds = Math.round((ms % 60_000) / 1000);
+  return `${minutes}m ${seconds}s`;
 }
 
 export function CellCard({
@@ -55,28 +74,39 @@ export function CellCard({
   total,
   busy,
   dragging,
+  active,
+  readingMode,
   onSourceChange,
   onRun,
+  onCancel,
   onCompile,
   onDelete,
   onDragStart,
   onDragEnd,
   onDropOn,
   onDuplicate,
+  onChangeKind,
   onClearOutput,
   onCopySource,
   onCopyOutput,
+  onFocusCell,
   registerEditor,
+  registerCard,
 }: CellCardProps) {
   const [showInput, setShowInput] = useState(true);
   const [showOutput, setShowOutput] = useState(true);
+  const [collapsed, setCollapsed] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
+  const [convertOpen, setConvertOpen] = useState(false);
+  const [wrapOutput, setWrapOutput] = useState(true);
   const [dropPosition, setDropPosition] = useState<DropPosition | null>(null);
-  const cardRef = useRef<HTMLElement>(null);
+  const cardRef = useRef<HTMLElement | null>(null);
   const menuRef = useRef<HTMLDivElement>(null);
+  const editorRef = useRef<HTMLTextAreaElement | null>(null);
 
   const executable = cell.kind === 'sage' || cell.kind === 'python' || cell.kind === 'lean';
   const previewable = cell.kind === 'markdown' || cell.kind === 'latex';
+  const editorVisible = showInput && !readingMode && !collapsed;
   const lineCount = cell.source.split('\n').length;
   const rows = Math.min(20, Math.max(4, lineCount + 1));
   const placeholder =
@@ -85,11 +115,22 @@ export function CellCard({
       : cell.kind === 'markdown'
         ? 'Write Markdown here…'
         : 'Write your mathematics here…';
-  const statusDot =
-    cell.status === 'ok' ? 'green' : cell.status === 'error' ? 'red' : '';
+  const statusDot = cell.status === 'ok' ? 'green' : cell.status === 'error' ? 'red' : '';
+  const diagnostics =
+    cell.kind === 'lean' && cell.output ? parseLeanDiagnostics(cell.output) : [];
+  const outputSpans = cell.output ? parseAnsi(cell.output) : [];
+
+  const setCard = useCallback(
+    (node: HTMLElement | null) => {
+      cardRef.current = node;
+      registerCard(cell.id, node);
+    },
+    [cell.id, registerCard],
+  );
 
   const setEditor = useCallback(
     (node: HTMLTextAreaElement | null) => {
+      editorRef.current = node;
       registerEditor(cell.id, node);
     },
     [cell.id, registerEditor],
@@ -98,7 +139,10 @@ export function CellCard({
   useEffect(() => {
     if (!menuOpen) return;
     const closeMenu = (event: PointerEvent) => {
-      if (!menuRef.current?.contains(event.target as Node)) setMenuOpen(false);
+      if (!menuRef.current?.contains(event.target as Node)) {
+        setMenuOpen(false);
+        setConvertOpen(false);
+      }
     };
     document.addEventListener('pointerdown', closeMenu);
     return () => document.removeEventListener('pointerdown', closeMenu);
@@ -112,6 +156,25 @@ export function CellCard({
       } else if (cell.kind === 'latex') {
         onCompile(cell);
       }
+    }
+  };
+
+  const jumpToDiagnostic = (line: number, column: number) => {
+    const focus = () => {
+      const editor = editorRef.current;
+      if (!editor) return;
+      const offset = diagnosticOffset(cell.source, line, column);
+      editor.focus();
+      editor.setSelectionRange(offset, offset);
+      const lineHeight = Number.parseFloat(getComputedStyle(editor).lineHeight) || 18;
+      editor.scrollTop = Math.max(0, (line - 3) * lineHeight);
+    };
+
+    if (!showInput) {
+      setShowInput(true);
+      window.setTimeout(focus, 30);
+    } else {
+      window.requestAnimationFrame(focus);
     }
   };
 
@@ -153,22 +216,36 @@ export function CellCard({
 
   const menuItem = (action: () => void) => () => {
     setMenuOpen(false);
+    setConvertOpen(false);
     action();
   };
 
   return (
     <section
-      ref={cardRef}
-      className={`cell-card notebook-cell${dragging ? ' dragging' : ''}${
+      ref={setCard}
+      className={`cell-card notebook-cell kind-${cell.kind}${dragging ? ' dragging' : ''}${
         dropPosition ? ` drop-${dropPosition}` : ''
+      }${active ? ' active' : ''}${collapsed ? ' collapsed' : ''}${
+        previewable && editorVisible ? ' split' : ''
       }`}
       aria-label={`${CELL_LABELS[cell.kind]} cell ${index + 1}`}
+      onPointerDown={() => onFocusCell(cell.id)}
       onDragOver={handleDragOver}
       onDragLeave={handleDragLeave}
       onDrop={handleDrop}
     >
       <div className="cell-toolbar">
         <div className="cell-heading">
+          <button
+            type="button"
+            className="collapse-toggle icon-only"
+            aria-expanded={!collapsed}
+            aria-label={collapsed ? 'Expand cell' : 'Collapse cell'}
+            title={collapsed ? 'Expand cell' : 'Collapse cell'}
+            onClick={() => setCollapsed((value) => !value)}
+          >
+            {collapsed ? <ChevronRight size={13} /> : <ChevronDown size={13} />}
+          </button>
           <span
             className="drag-handle"
             draggable
@@ -191,9 +268,20 @@ export function CellCard({
               <Braces size={11} /> PREVIEW
             </span>
           )}
+          {collapsed && (
+            <span className="cell-summary">
+              {cell.source.trim().split('\n')[0] || 'Empty cell'}
+            </span>
+          )}
         </div>
 
         <div className="cell-actions">
+          {cell.elapsedMs !== undefined && (
+            <span className="elapsed-tag" title="Last execution time">
+              {formatDuration(cell.elapsedMs)}
+            </span>
+          )}
+
           <button
             type="button"
             className="visibility-toggle icon-only"
@@ -218,16 +306,21 @@ export function CellCard({
             </button>
           )}
 
-          {executable && (
-            <button type="button" className="run" onClick={() => onRun(cell)} disabled={busy}>
-              {busy ? (
-                <Loader2 size={13} className="spin" />
-              ) : (
-                <Play size={13} fill="currentColor" />
-              )}
-              {busy ? 'Running' : 'Run'}
-            </button>
-          )}
+          {executable &&
+            (busy ? (
+              <button
+                type="button"
+                className="run cancel"
+                onClick={() => onCancel(cell)}
+                title="Stop this cell"
+              >
+                <Square size={11} fill="currentColor" /> Cancel
+              </button>
+            ) : (
+              <button type="button" className="run" onClick={() => onRun(cell)}>
+                <Play size={13} fill="currentColor" /> Run
+              </button>
+            ))}
 
           {cell.kind === 'latex' && (
             <button type="button" onClick={() => onCompile(cell)} disabled={busy}>
@@ -253,6 +346,29 @@ export function CellCard({
                 <button type="button" role="menuitem" onClick={menuItem(() => onDuplicate(cell.id))}>
                   <CopyPlus size={13} /> Duplicate
                 </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  aria-expanded={convertOpen}
+                  onClick={() => setConvertOpen((open) => !open)}
+                >
+                  <CellIcon kind={cell.kind} size={13} /> Convert to…
+                  <ChevronDown size={11} className="menu-chevron" />
+                </button>
+                {convertOpen && (
+                  <div className="cell-menu-kinds">
+                    {CELL_KINDS.filter((kind) => kind !== cell.kind).map((kind) => (
+                      <button
+                        key={kind}
+                        type="button"
+                        role="menuitem"
+                        onClick={menuItem(() => onChangeKind(cell.id, kind))}
+                      >
+                        {CELL_LABELS[kind]}
+                      </button>
+                    ))}
+                  </div>
+                )}
                 <button
                   type="button"
                   role="menuitem"
@@ -293,43 +409,106 @@ export function CellCard({
         </div>
       </div>
 
-      {showInput && (
+      {!collapsed && (
         <>
-          <textarea
-            ref={setEditor}
-            spellCheck={false}
-            value={cell.source}
-            onChange={(event) => onSourceChange(cell.id, event.target.value)}
-            onKeyDown={handleKeyDown}
-            rows={rows}
-            className={`code-editor ${cell.kind}`}
-            placeholder={placeholder}
-            aria-label={`${CELL_LABELS[cell.kind]} cell source`}
-          />
+          {editorVisible && (
+            <>
+              <textarea
+                ref={setEditor}
+                spellCheck={false}
+                value={cell.source}
+                onChange={(event) => onSourceChange(cell.id, event.target.value)}
+                onFocus={() => onFocusCell(cell.id)}
+                onKeyDown={handleKeyDown}
+                rows={rows}
+                className={`code-editor ${cell.kind}`}
+                placeholder={placeholder}
+                aria-label={`${CELL_LABELS[cell.kind]} cell source`}
+              />
 
-          <div className="cell-footer">
-            <span>{lineCount} lines</span>
-            <span>{cellEditorLabel(cell.kind)}</span>
-          </div>
+              <div className="cell-footer">
+                <span>{lineCount} lines</span>
+                <span>{cellEditorLabel(cell.kind)}</span>
+              </div>
+            </>
+          )}
+
+          {previewable && (
+            <div className="preview-card nested">
+              <div className={`preview-content ${cell.kind}`}>
+                {cell.kind === 'latex' ? (
+                  <LatexPreview source={cell.source} />
+                ) : (
+                  <MarkdownPreview source={cell.source} />
+                )}
+              </div>
+            </div>
+          )}
+
+          {cell.output !== undefined && showOutput && (
+            <div className="output-card nested">
+              <div className="output-tools">
+                <button
+                  type="button"
+                  title="Copy output"
+                  aria-label="Copy output"
+                  onClick={() => onCopyOutput(cell.output ?? '')}
+                >
+                  <ClipboardCopy size={12} />
+                </button>
+                <button
+                  type="button"
+                  title={wrapOutput ? 'Disable line wrapping' : 'Wrap lines'}
+                  aria-label="Toggle line wrapping"
+                  aria-pressed={wrapOutput}
+                  className={wrapOutput ? 'on' : ''}
+                  onClick={() => setWrapOutput((value) => !value)}
+                >
+                  <WrapText size={12} />
+                </button>
+              </div>
+              {diagnostics.length > 0 ? (
+                <>
+                  <div className="diagnostics">
+                    {diagnostics.map((diagnostic, diagnosticIndex) => (
+                      <button
+                        key={`${diagnostic.line}-${diagnostic.column}-${diagnosticIndex}`}
+                        type="button"
+                        className={`diagnostic ${diagnostic.severity}`}
+                        onClick={() => jumpToDiagnostic(diagnostic.line, diagnostic.column)}
+                        title="Jump to this line"
+                      >
+                        <span className="diagnostic-severity">{diagnostic.severity}</span>
+                        <span className="diagnostic-location">
+                          {diagnostic.line}:{diagnostic.column}
+                        </span>
+                        <span className="diagnostic-message">{diagnostic.message}</span>
+                      </button>
+                    ))}
+                  </div>
+                  <details className="raw-output">
+                    <summary>Raw output</summary>
+                    <pre className={wrapOutput ? 'wrap' : ''}>{cell.output}</pre>
+                  </details>
+                </>
+              ) : (
+                <pre className={wrapOutput ? 'wrap' : ''}>
+                  {outputSpans.map((span, spanIndex) => (
+                    <span
+                      key={spanIndex}
+                      style={{
+                        color: span.color,
+                        fontWeight: span.bold ? 600 : undefined,
+                      }}
+                    >
+                      {span.text}
+                    </span>
+                  ))}
+                </pre>
+              )}
+            </div>
+          )}
         </>
-      )}
-
-      {previewable && (
-        <div className="preview-card nested">
-          <div className={`preview-content ${cell.kind}`}>
-            {cell.kind === 'latex' ? (
-              <LatexPreview source={cell.source} />
-            ) : (
-              <MarkdownPreview source={cell.source} />
-            )}
-          </div>
-        </div>
-      )}
-
-      {cell.output !== undefined && showOutput && (
-        <div className="output-card nested">
-          <pre>{cell.output}</pre>
-        </div>
       )}
     </section>
   );

@@ -168,7 +168,7 @@ export function serializeDocument(doc: TauDocument): TauDocument {
   return {
     ...doc,
     cells: doc.cells.map((cell) => {
-      const { status: _status, ...persisted } = cell;
+      const { status: _status, elapsedMs: _elapsedMs, ...persisted } = cell;
       return persisted;
     }),
   };

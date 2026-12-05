@@ -1,7 +1,9 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { open as openDialog, save as saveDialog } from '@tauri-apps/plugin-dialog';
 import {
+  BookOpen,
+  Command,
   Download,
   ExternalLink,
   FileDown,
@@ -9,14 +11,29 @@ import {
   FileUp,
   Loader2,
   Moon,
+  PanelLeftClose,
+  PanelLeftOpen,
+  Play,
   Plus,
+  Redo2,
+  Rows3,
+  Search,
   Settings2,
+  Square,
   Sun,
+  Undo2,
 } from 'lucide-react';
 import { AddCellModal } from './components/AddCellModal';
 import { CellCard } from './components/CellCard';
-import { SettingsModal } from './components/SettingsModal';
+import { CellIcon } from './components/CellIcon';
+import { CommandPalette, type CommandAction } from './components/CommandPalette';
+import { ConfirmModal, type ConfirmOptions } from './components/ConfirmModal';
+import { NotebookSearch } from './components/NotebookSearch';
+import { SettingsModal, type SettingsTab } from './components/SettingsModal';
+import { ToastStack, type Toast } from './components/ToastStack';
+import { loadPreference, savePreference } from './lib/preferences';
 import {
+  CELL_LABELS,
   DEFAULT_SETTINGS,
   INITIAL_DOCUMENT,
   createCell,
@@ -29,6 +46,7 @@ import {
   uid,
 } from './lib/document';
 import { wrapLatexDocument } from './lib/latex';
+import { clearDraft, loadDraft, saveDraft, type Draft } from './lib/draft';
 import { applyTheme, loadTheme, saveTheme, type Theme } from './lib/theme';
 import type {
   Cell,
@@ -85,21 +103,153 @@ export default function App() {
     pdflatex: false,
   });
   const [showSettings, setShowSettings] = useState(false);
+  const [settingsTab, setSettingsTab] = useState<SettingsTab>('runtimes');
   const [showAddCell, setShowAddCell] = useState(false);
+  const [addCellIndex, setAddCellIndex] = useState<number | null>(null);
   const [draggingId, setDraggingId] = useState<string | null>(null);
+  const [pendingDraft, setPendingDraft] = useState<Draft | null>(loadDraft);
+  const [historyStats, setHistoryStats] = useState({ past: 0, future: 0 });
+  const [runningAll, setRunningAll] = useState(false);
+  const [commandOpen, setCommandOpen] = useState(false);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [searchIndex, setSearchIndex] = useState(0);
+  const [searchFlashId, setSearchFlashId] = useState<string | null>(null);
+  const [activeCellId, setActiveCellId] = useState<string | null>(null);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(() =>
+    loadPreference('tau.sidebar-collapsed', false),
+  );
+  const [sidebarWidth, setSidebarWidth] = useState(() =>
+    loadPreference('tau.sidebar-width', 204),
+  );
+  const [density, setDensity] = useState<'compact' | 'comfortable'>(() =>
+    loadPreference('tau.density', 'compact'),
+  );
+  const [readingMode, setReadingMode] = useState(() =>
+    loadPreference('tau.reading-mode', false),
+  );
+  const [toasts, setToasts] = useState<Toast[]>([]);
+  const [confirmState, setConfirmState] = useState<
+    (ConfirmOptions & { resolve: (value: boolean) => void }) | null
+  >(null);
   const [settings, setSettings] = useState<RuntimeSettings>(loadSettings);
   const [theme, setTheme] = useState<Theme>(loadTheme);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const editorsRef = useRef(new Map<string, HTMLTextAreaElement>());
+  const cardRefs = useRef(new Map<string, HTMLElement>());
   const busyRef = useRef<Set<string>>(new Set());
   const docBusyRef = useRef(false);
+  const docRef = useRef(doc);
+  const historyRef = useRef<{ past: TauDocument[]; future: TauDocument[] }>({
+    past: [],
+    future: [],
+  });
+  const focusedCellRef = useRef<string | null>(null);
+  const runIdsRef = useRef(new Map<string, string>());
+  const runningAllRef = useRef(false);
+  const runAllCancelledRef = useRef(false);
+  const wasDirtyRef = useRef(false);
+
+  useEffect(() => {
+    docRef.current = doc;
+  }, [doc]);
 
   const patchCell = useCallback((id: string, patch: Partial<Cell>) => {
-    setDoc((previous) => ({
-      ...previous,
-      cells: previous.cells.map((cell) => (cell.id === id ? { ...cell, ...patch } : cell)),
-    }));
+    setDoc((previous) => {
+      const next = {
+        ...previous,
+        cells: previous.cells.map((cell) => (cell.id === id ? { ...cell, ...patch } : cell)),
+      };
+      docRef.current = next;
+      return next;
+    });
   }, []);
+
+  const syncHistory = useCallback(() => {
+    setHistoryStats({
+      past: historyRef.current.past.length,
+      future: historyRef.current.future.length,
+    });
+  }, []);
+
+  const pushToast = useCallback((toast: Omit<Toast, 'id'>) => {
+    setToasts((previous) => [...previous, { ...toast, id: uid() }]);
+  }, []);
+
+  const dismissToast = useCallback((id: string) => {
+    setToasts((previous) => previous.filter((toast) => toast.id !== id));
+  }, []);
+
+  const askConfirm = useCallback(
+    (options: ConfirmOptions) =>
+      new Promise<boolean>((resolve) => {
+        setConfirmState({ ...options, resolve });
+      }),
+    [],
+  );
+
+  const resolveConfirm = (value: boolean) => {
+    confirmState?.resolve(value);
+    setConfirmState(null);
+  };
+
+  const openSettings = useCallback((tab: SettingsTab = 'runtimes') => {
+    setSettingsTab(tab);
+    setShowSettings(true);
+  }, []);
+
+  const registerCard = useCallback((id: string, node: HTMLElement | null) => {
+    if (node) {
+      cardRefs.current.set(id, node);
+    } else {
+      cardRefs.current.delete(id);
+    }
+  }, []);
+
+  const goToCell = useCallback((id: string) => {
+    cardRefs.current.get(id)?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    editorsRef.current.get(id)?.focus();
+    setActiveCellId(id);
+  }, []);
+
+  /** Apply a structural document change and record it for undo/redo. */
+  const commitDoc = useCallback(
+    (updater: (previous: TauDocument) => TauDocument) => {
+      const previous = docRef.current;
+      const next = updater(previous);
+      if (next === previous) return;
+      historyRef.current.past.push(previous);
+      if (historyRef.current.past.length > 120) historyRef.current.past.shift();
+      historyRef.current.future = [];
+      docRef.current = next;
+      setDoc(next);
+      setDirty(true);
+      syncHistory();
+    },
+    [syncHistory],
+  );
+
+  const undo = useCallback(() => {
+    const entry = historyRef.current.past.pop();
+    if (!entry) return;
+    historyRef.current.future.push(docRef.current);
+    docRef.current = entry;
+    setDoc(entry);
+    setDirty(true);
+    syncHistory();
+    setNotice({ message: 'Undid last change', tone: 'info' });
+  }, [syncHistory]);
+
+  const redo = useCallback(() => {
+    const entry = historyRef.current.future.pop();
+    if (!entry) return;
+    historyRef.current.past.push(docRef.current);
+    docRef.current = entry;
+    setDoc(entry);
+    setDirty(true);
+    syncHistory();
+    setNotice({ message: 'Redid change', tone: 'info' });
+  }, [syncHistory]);
 
   const syncBusy = useCallback(() => {
     setBusyCells(new Set(busyRef.current));
@@ -151,6 +301,19 @@ export default function App() {
     saveTheme(theme);
   }, [theme]);
 
+  useEffect(() => {
+    savePreference('tau.sidebar-collapsed', sidebarCollapsed);
+  }, [sidebarCollapsed]);
+  useEffect(() => {
+    savePreference('tau.sidebar-width', sidebarWidth);
+  }, [sidebarWidth]);
+  useEffect(() => {
+    savePreference('tau.density', density);
+  }, [density]);
+  useEffect(() => {
+    savePreference('tau.reading-mode', readingMode);
+  }, [readingMode]);
+
   // Probe the configured executables, debouncing while path fields are edited.
   useEffect(() => {
     if (!IN_TAURI) return;
@@ -186,13 +349,32 @@ export default function App() {
     return () => window.removeEventListener('beforeunload', warnBeforeClosing);
   }, [dirty]);
 
+  // Autosave unsaved edits so a crash or accidental quit does not lose the notebook.
+  useEffect(() => {
+    if (!dirty) {
+      if (wasDirtyRef.current) {
+        wasDirtyRef.current = false;
+        clearDraft();
+      }
+      return;
+    }
+    wasDirtyRef.current = true;
+    const timer = window.setTimeout(() => {
+      saveDraft({ doc, filePath, savedAt: Date.now() });
+    }, 600);
+    return () => window.clearTimeout(timer);
+  }, [doc, filePath, dirty]);
+
   const runCell = useCallback(
     async (cell: Cell) => {
       if (cell.kind !== 'sage' && cell.kind !== 'python' && cell.kind !== 'lean') return;
       if (busyRef.current.has(cell.id)) return;
       const id = cell.id;
+      const runId = uid();
+      runIdsRef.current.set(id, runId);
+      const startedAt = performance.now();
       beginBusy(id);
-      patchCell(id, { status: 'running', output: 'Running locally…' });
+      patchCell(id, { status: 'running', output: 'Running locally…', elapsedMs: undefined });
       setNotice({ message: 'Running cell locally…', tone: 'info' });
 
       try {
@@ -202,12 +384,14 @@ export default function App() {
             code: cell.source,
             executable: settings.sagePath,
             timeoutSecs: settings.timeoutSecs,
+            runId,
           });
         } else if (cell.kind === 'python') {
           result = await invoke<RunResult>('run_python', {
             code: cell.source,
             executable: settings.pythonPath,
             timeoutSecs: settings.timeoutSecs,
+            runId,
           });
         } else {
           result = await invoke<RunResult>('run_lean', {
@@ -215,35 +399,89 @@ export default function App() {
             executable: settings.leanPath,
             projectDir: settings.leanProject || null,
             timeoutSecs: settings.timeoutSecs,
+            runId,
           });
         }
 
+        const elapsedMs = Math.round(performance.now() - startedAt);
         patchCell(id, {
           output: selectResultOutput(result),
           status: result.success ? 'ok' : 'error',
+          elapsedMs,
         });
         setNotice({
-          message: result.timed_out
-            ? `Execution stopped after ${settings.timeoutSecs}s`
-            : result.success
-              ? 'Execution completed'
-              : 'Execution returned an error',
-          tone: result.success ? 'success' : 'error',
+          message: result.cancelled
+            ? 'Execution cancelled'
+            : result.timed_out
+              ? `Execution stopped after ${settings.timeoutSecs}s`
+              : result.success
+                ? 'Execution completed'
+                : 'Execution returned an error',
+          tone: result.success ? 'success' : result.cancelled ? 'info' : 'error',
         });
       } catch (error) {
-        patchCell(id, { output: String(error), status: 'error' });
+        patchCell(id, {
+          output: String(error),
+          status: 'error',
+          elapsedMs: Math.round(performance.now() - startedAt),
+        });
         setNotice({ message: 'Execution failed — check runtime settings', tone: 'error' });
       } finally {
+        runIdsRef.current.delete(id);
         endBusy(id);
       }
     },
     [beginBusy, endBusy, patchCell, settings],
   );
 
+  const cancelCell = useCallback(async (cell: Cell) => {
+    const runId = runIdsRef.current.get(cell.id);
+    if (!runId) return;
+    try {
+      await invoke('cancel_run', { runId });
+      setNotice({ message: 'Stopping cell…', tone: 'info' });
+    } catch (error) {
+      setNotice({ message: `Could not cancel: ${error}`, tone: 'error' });
+    }
+  }, []);
+
+  const runAll = useCallback(async () => {
+    if (runningAllRef.current) return;
+    const targets = docRef.current.cells.filter(
+      (cell) => cell.kind === 'sage' || cell.kind === 'python' || cell.kind === 'lean',
+    );
+    if (targets.length === 0) {
+      setNotice({ message: 'Add a SageMath, Python, or Lean cell first', tone: 'error' });
+      return;
+    }
+    runningAllRef.current = true;
+    runAllCancelledRef.current = false;
+    setRunningAll(true);
+    setNotice({ message: `Running ${targets.length} cells in order…`, tone: 'info' });
+    try {
+      for (const target of targets) {
+        if (runAllCancelledRef.current) break;
+        const current = docRef.current.cells.find((cell) => cell.id === target.id);
+        if (current) await runCell(current);
+      }
+    } finally {
+      runningAllRef.current = false;
+      setRunningAll(false);
+    }
+  }, [runCell]);
+
+  const stopAll = useCallback(async () => {
+    runAllCancelledRef.current = true;
+    const running = docRef.current.cells.filter((cell) => busyRef.current.has(cell.id));
+    await Promise.all(running.map((cell) => cancelCell(cell)));
+  }, [cancelCell]);
+
   const compileCell = useCallback(
     async (cell: Cell) => {
       if (cell.kind !== 'latex' || busyRef.current.has(cell.id)) return;
       const id = cell.id;
+      const runId = uid();
+      runIdsRef.current.set(id, runId);
       beginBusy(id);
       patchCell(id, { status: 'running', output: 'Compiling LaTeX…' });
       setNotice({ message: 'Compiling cell PDF…', tone: 'info' });
@@ -252,6 +490,7 @@ export default function App() {
           source: wrapLatexDocument(cell.source),
           engine: settings.latexPath,
           timeoutSecs: settings.timeoutSecs,
+          runId,
         });
         patchCell(id, {
           output: selectResultOutput(result),
@@ -259,13 +498,18 @@ export default function App() {
         });
         setPdfPath(result.success && result.pdf_path ? result.pdf_path : '');
         setNotice({
-          message: result.success ? 'PDF compiled' : 'LaTeX compilation failed',
-          tone: result.success ? 'success' : 'error',
+          message: result.cancelled
+            ? 'Compilation cancelled'
+            : result.success
+              ? 'PDF compiled'
+              : 'LaTeX compilation failed',
+          tone: result.success ? 'success' : result.cancelled ? 'info' : 'error',
         });
       } catch (error) {
         patchCell(id, { output: String(error), status: 'error' });
         setNotice({ message: 'LaTeX compilation failed', tone: 'error' });
       } finally {
+        runIdsRef.current.delete(id);
         endBusy(id);
       }
     },
@@ -347,6 +591,8 @@ export default function App() {
     if (!IN_TAURI) {
       downloadFile(filename, contents);
       setDirty(false);
+      clearDraft();
+      setPendingDraft(null);
       setNotice({ message: 'Document saved', tone: 'success' });
       return;
     }
@@ -362,14 +608,45 @@ export default function App() {
       await invoke('write_document', { path: target, contents });
       setFilePath(target);
       setDirty(false);
+      clearDraft();
+      setPendingDraft(null);
       setNotice({ message: `Saved to ${target}`, tone: 'success' });
     } catch (error) {
       setNotice({ message: `Could not save document: ${error}`, tone: 'error' });
     }
   }, [doc, filePath]);
 
-  const newDocument = useCallback(() => {
-    if (dirty && !window.confirm('Discard unsaved changes and start a new document?')) return;
+  const restoreDraft = useCallback(() => {
+    if (!pendingDraft) return;
+    docRef.current = pendingDraft.doc;
+    setDoc(pendingDraft.doc);
+    setFilePath(pendingDraft.filePath);
+    setDirty(true);
+    wasDirtyRef.current = true;
+    historyRef.current = { past: [], future: [] };
+    syncHistory();
+    setPendingDraft(null);
+    setNotice({ message: 'Unsaved draft restored', tone: 'success' });
+  }, [pendingDraft, syncHistory]);
+
+  const discardDraft = useCallback(() => {
+    clearDraft();
+    setPendingDraft(null);
+    setNotice({ message: 'Draft discarded', tone: 'info' });
+  }, []);
+
+  const newDocument = useCallback(async () => {
+    if (
+      dirty &&
+      !(await askConfirm({
+        title: 'Discard unsaved changes?',
+        message: 'Start a new document and discard the current unsaved changes?',
+        confirmLabel: 'Discard',
+        danger: true,
+      }))
+    ) {
+      return;
+    }
     setDoc({
       ...INITIAL_DOCUMENT,
       cells: INITIAL_DOCUMENT.cells.map((cell) => ({ ...cell })),
@@ -377,8 +654,12 @@ export default function App() {
     setDirty(false);
     setFilePath('');
     setPdfPath('');
+    clearDraft();
+    setPendingDraft(null);
+    historyRef.current = { past: [], future: [] };
+    syncHistory();
     setNotice({ message: 'New document created', tone: 'success' });
-  }, [dirty]);
+  }, [askConfirm, dirty, syncHistory]);
 
   const loadDocument = useCallback((text: string, sourcePath = '') => {
     try {
@@ -387,6 +668,10 @@ export default function App() {
       setDirty(false);
       setFilePath(sourcePath);
       setPdfPath('');
+      clearDraft();
+      setPendingDraft(null);
+      historyRef.current = { past: [], future: [] };
+      syncHistory();
       setNotice({ message: 'Document opened', tone: 'success' });
     } catch (error) {
       setNotice({
@@ -394,9 +679,20 @@ export default function App() {
         tone: 'error',
       });
     }
-  }, []);
+  }, [syncHistory]);
 
   const openDocument = useCallback(async () => {
+    if (
+      dirty &&
+      !(await askConfirm({
+        title: 'Discard unsaved changes?',
+        message: 'Open another document and discard the current unsaved changes?',
+        confirmLabel: 'Discard',
+        danger: true,
+      }))
+    ) {
+      return;
+    }
     if (!IN_TAURI) {
       fileInputRef.current?.click();
       return;
@@ -414,7 +710,7 @@ export default function App() {
     } catch (error) {
       setNotice({ message: `Could not open file: ${error}`, tone: 'error' });
     }
-  }, [loadDocument]);
+  }, [askConfirm, dirty, loadDocument]);
 
   const handleFilePicked = (event: React.ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
@@ -459,49 +755,103 @@ export default function App() {
     }
   }, []);
 
-  const addCell = useCallback((kind: CellKind) => {
-    const cell = createCell(kind);
-    setDoc((previous) => ({ ...previous, cells: [...previous.cells, cell] }));
-    setDirty(true);
-    window.requestAnimationFrame(() => editorsRef.current.get(cell.id)?.focus());
+  const openAddCell = useCallback((index: number | null) => {
+    setAddCellIndex(index);
+    setShowAddCell(true);
   }, []);
 
-  const deleteCell = useCallback((id: string) => {
-    setDoc((previous) => {
-      if (previous.cells.length <= 1) return previous;
-      return { ...previous, cells: previous.cells.filter((cell) => cell.id !== id) };
-    });
-    setDirty(true);
-  }, []);
+  const addCell = useCallback(
+    (kind: CellKind) => {
+      const cell = createCell(kind);
+      const target = addCellIndex;
+      commitDoc((previous) => {
+        const cells = [...previous.cells];
+        const position =
+          target === null ? cells.length : Math.min(Math.max(target, 0), cells.length);
+        cells.splice(position, 0, cell);
+        return { ...previous, cells };
+      });
+      setAddCellIndex(null);
+      window.requestAnimationFrame(() => editorsRef.current.get(cell.id)?.focus());
+    },
+    [addCellIndex, commitDoc],
+  );
 
-  const duplicateCell = useCallback((id: string) => {
-    setDoc((previous) => {
-      const index = previous.cells.findIndex((cell) => cell.id === id);
-      if (index < 0) return previous;
-      const source = previous.cells[index];
-      const copy: Cell = {
-        id: uid(),
-        kind: source.kind,
-        source: source.source,
-      };
-      const cells = [...previous.cells];
-      cells.splice(index + 1, 0, copy);
-      return { ...previous, cells };
-    });
-    setDirty(true);
-  }, []);
+  const deleteCell = useCallback(
+    (id: string) => {
+      if (docRef.current.cells.length <= 1) return;
+      commitDoc((previous) => ({
+        ...previous,
+        cells: previous.cells.filter((cell) => cell.id !== id),
+      }));
+      if (focusedCellRef.current === id) focusedCellRef.current = null;
+      pushToast({
+        message: 'Cell deleted',
+        tone: 'info',
+        actionLabel: 'Undo',
+        onAction: undo,
+      });
+    },
+    [commitDoc, pushToast, undo],
+  );
+
+  const changeCellKind = useCallback(
+    (id: string, kind: CellKind) => {
+      commitDoc((previous) => ({
+        ...previous,
+        cells: previous.cells.map((cell) =>
+          cell.id === id
+            ? { ...cell, kind, output: undefined, status: undefined, elapsedMs: undefined }
+            : cell,
+        ),
+      }));
+    },
+    [commitDoc],
+  );
+
+  const duplicateCell = useCallback(
+    (id: string) => {
+      commitDoc((previous) => {
+        const index = previous.cells.findIndex((cell) => cell.id === id);
+        if (index < 0) return previous;
+        const source = previous.cells[index];
+        const copy: Cell = {
+          id: uid(),
+          kind: source.kind,
+          source: source.source,
+        };
+        const cells = [...previous.cells];
+        cells.splice(index + 1, 0, copy);
+        return { ...previous, cells };
+      });
+    },
+    [commitDoc],
+  );
 
   const clearCellOutput = useCallback(
     (id: string) => {
-      patchCell(id, { output: undefined, status: undefined });
+      commitDoc((previous) => ({
+        ...previous,
+        cells: previous.cells.map((cell) =>
+          cell.id === id
+            ? { ...cell, output: undefined, status: undefined, elapsedMs: undefined }
+            : cell,
+        ),
+      }));
+      pushToast({
+        message: 'Output cleared',
+        tone: 'info',
+        actionLabel: 'Undo',
+        onAction: undo,
+      });
     },
-    [patchCell],
+    [commitDoc, pushToast, undo],
   );
 
   const moveCellTo = useCallback(
     (sourceId: string, targetId: string, position: 'before' | 'after') => {
       if (sourceId === targetId) return;
-      setDoc((previous) => {
+      commitDoc((previous) => {
         const from = previous.cells.findIndex((cell) => cell.id === sourceId);
         if (from < 0) return previous;
         const cells = [...previous.cells];
@@ -511,34 +861,209 @@ export default function App() {
         cells.splice(position === 'after' ? target + 1 : target, 0, moved);
         return { ...previous, cells };
       });
-      setDirty(true);
     },
-    [],
+    [commitDoc],
   );
+
+  const moveCellBy = useCallback(
+    (id: string, direction: -1 | 1) => {
+      commitDoc((previous) => {
+        const index = previous.cells.findIndex((cell) => cell.id === id);
+        const target = index + direction;
+        if (index < 0 || target < 0 || target >= previous.cells.length) return previous;
+        const cells = [...previous.cells];
+        [cells[index], cells[target]] = [cells[target], cells[index]];
+        return { ...previous, cells };
+      });
+      window.requestAnimationFrame(() => editorsRef.current.get(id)?.focus());
+    },
+    [commitDoc],
+  );
+
+  const focusSibling = useCallback((direction: -1 | 1) => {
+    const id = focusedCellRef.current;
+    if (!id) return;
+    const cells = docRef.current.cells;
+    const index = cells.findIndex((cell) => cell.id === id);
+    const target = cells[index + direction];
+    if (!target) return;
+    const node = editorsRef.current.get(target.id);
+    if (node) {
+      node.focus();
+      node.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    }
+  }, []);
+
+  const recheckTools = useCallback(async () => {
+    if (!IN_TAURI) return;
+    try {
+      const status = await invoke<ToolStatus>('check_tools', {
+        sage: settings.sagePath,
+        python: settings.pythonPath,
+        lean: settings.leanPath,
+        leanProject: settings.leanProject,
+        pdflatex: settings.latexPath,
+      });
+      setTools(status);
+    } catch {
+      // The status row keeps its previous value.
+    }
+  }, [settings]);
+
+  const searchMatches = useMemo(() => {
+    const needle = searchQuery.trim().toLowerCase();
+    if (!searchOpen || !needle) return [];
+    const matches: Array<{ cellId: string; field: 'source' | 'output'; index: number }> = [];
+    for (const cell of doc.cells) {
+      const fields: Array<['source' | 'output', string]> = [
+        ['source', cell.source],
+        ['output', cell.output ?? ''],
+      ];
+      for (const [field, text] of fields) {
+        const haystack = text.toLowerCase();
+        let index = haystack.indexOf(needle);
+        while (index !== -1) {
+          matches.push({ cellId: cell.id, field, index });
+          index = haystack.indexOf(needle, index + needle.length);
+        }
+      }
+    }
+    return matches;
+  }, [doc.cells, searchOpen, searchQuery]);
+
+  useEffect(() => {
+    setSearchIndex(0);
+  }, [searchQuery]);
+
+  const goToMatch = useCallback(
+    (match: { cellId: string; field: 'source' | 'output'; index: number } | undefined) => {
+      if (!match) return;
+      cardRefs.current.get(match.cellId)?.scrollIntoView({
+        block: 'center',
+        behavior: 'smooth',
+      });
+      setActiveCellId(match.cellId);
+      if (match.field === 'source') {
+        const editor = editorsRef.current.get(match.cellId);
+        if (editor) {
+          editor.focus();
+          editor.setSelectionRange(
+            match.index,
+            match.index + Math.max(searchQuery.trim().length, 1),
+          );
+        }
+      }
+      setSearchFlashId(match.cellId);
+      window.setTimeout(() => setSearchFlashId(null), 1600);
+    },
+    [searchQuery],
+  );
+
+  const stepSearch = useCallback(
+    (direction: -1 | 1) => {
+      if (searchMatches.length === 0) return;
+      const next = (searchIndex + direction + searchMatches.length) % searchMatches.length;
+      setSearchIndex(next);
+      goToMatch(searchMatches[next]);
+    },
+    [goToMatch, searchIndex, searchMatches],
+  );
+
+  const startSidebarResize = (event: React.PointerEvent<HTMLDivElement>) => {
+    if (sidebarCollapsed) return;
+    event.preventDefault();
+    const startX = event.clientX;
+    const startWidth = sidebarWidth;
+    const onMove = (moveEvent: PointerEvent) => {
+      setSidebarWidth(Math.min(360, Math.max(160, startWidth + moveEvent.clientX - startX)));
+    };
+    const onUp = () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+    };
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+  };
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape' && showSettings) {
-        setShowSettings(false);
-        return;
-      }
-      if (event.key === 'Escape' && showAddCell) {
-        setShowAddCell(false);
-        return;
+      if (event.key === 'Escape') {
+        if (commandOpen) {
+          setCommandOpen(false);
+          return;
+        }
+        if (searchOpen) {
+          setSearchOpen(false);
+          return;
+        }
+        if (showSettings) {
+          setShowSettings(false);
+          return;
+        }
+        if (showAddCell) {
+          setShowAddCell(false);
+          return;
+        }
       }
       if (!event.metaKey && !event.ctrlKey) return;
 
-      if (event.key.toLowerCase() === 's') {
+      const target = event.target as HTMLElement | null;
+      const typing =
+        target instanceof HTMLTextAreaElement ||
+        target instanceof HTMLInputElement ||
+        target?.isContentEditable === true;
+
+      if (event.key.toLowerCase() === 'k') {
+        event.preventDefault();
+        setCommandOpen((open) => !open);
+      } else if (event.key.toLowerCase() === 'f') {
+        event.preventDefault();
+        setSearchOpen(true);
+      } else if (event.key.toLowerCase() === 's') {
         event.preventDefault();
         void saveDocument();
       } else if (event.key.toLowerCase() === 'o') {
         event.preventDefault();
         void openDocument();
+      } else if (event.key.toLowerCase() === 'z' && !typing) {
+        event.preventDefault();
+        if (event.shiftKey) {
+          redo();
+        } else {
+          undo();
+        }
+      } else if (event.key.toLowerCase() === 'd' && event.shiftKey) {
+        const id = focusedCellRef.current;
+        if (id) {
+          event.preventDefault();
+          duplicateCell(id);
+        }
+      } else if (event.altKey && (event.key === 'ArrowUp' || event.key === 'ArrowDown')) {
+        const id = focusedCellRef.current;
+        if (id) {
+          event.preventDefault();
+          moveCellBy(id, event.key === 'ArrowUp' ? -1 : 1);
+        }
+      } else if (event.altKey && (event.key.toLowerCase() === 'j' || event.key.toLowerCase() === 'k')) {
+        event.preventDefault();
+        focusSibling(event.key.toLowerCase() === 'j' ? 1 : -1);
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [openDocument, saveDocument, showAddCell, showSettings]);
+  }, [
+    commandOpen,
+    duplicateCell,
+    focusSibling,
+    moveCellBy,
+    openDocument,
+    redo,
+    saveDocument,
+    searchOpen,
+    showAddCell,
+    showSettings,
+    undo,
+  ]);
 
   const runtimes = [
     ['SageMath', tools.sage],
@@ -548,51 +1073,232 @@ export default function App() {
   ] as const;
   const nextTheme = theme === 'dark' ? 'light' : 'dark';
   const hasLatex = doc.cells.some((cell) => cell.kind === 'latex');
+  const runnableCount = doc.cells.filter(
+    (cell) => cell.kind === 'sage' || cell.kind === 'python' || cell.kind === 'lean',
+  ).length;
   const noticeTone = notice.tone;
 
+  const commands: CommandAction[] = [
+    {
+      id: 'add-cell',
+      label: 'Add cell',
+      group: 'Notebook',
+      keywords: 'new insert',
+      run: () =>
+        openAddCell(
+          activeCellId
+            ? doc.cells.findIndex((cell) => cell.id === activeCellId) + 1
+            : null,
+        ),
+    },
+    {
+      id: 'run-all',
+      label: runningAll ? 'Stop all cells' : 'Run all cells',
+      group: 'Notebook',
+      keywords: 'execute',
+      run: () => void (runningAll ? stopAll() : runAll()),
+    },
+    {
+      id: 'find',
+      label: 'Find in notebook',
+      group: 'Notebook',
+      hint: '⌘F',
+      run: () => setSearchOpen(true),
+    },
+    {
+      id: 'save',
+      label: 'Save document',
+      group: 'Document',
+      hint: '⌘S',
+      run: () => void saveDocument(),
+    },
+    {
+      id: 'open',
+      label: 'Open document',
+      group: 'Document',
+      hint: '⌘O',
+      run: () => void openDocument(),
+    },
+    { id: 'new', label: 'New document', group: 'Document', run: () => void newDocument() },
+    ...(hasLatex
+      ? [
+          {
+            id: 'export-tex',
+            label: 'Export LaTeX source',
+            group: 'Document',
+            run: () => void exportTex(),
+          },
+          {
+            id: 'compile-pdf',
+            label: 'Compile PDF',
+            group: 'Document',
+            run: () => void compileDocument(),
+          },
+        ]
+      : []),
+    ...(pdfPath
+      ? [{ id: 'open-pdf', label: 'Open PDF', group: 'Document', run: () => void openPdf() }]
+      : []),
+    {
+      id: 'theme',
+      label: `Switch to ${nextTheme} mode`,
+      group: 'View',
+      run: () => setTheme(nextTheme),
+    },
+    {
+      id: 'reading',
+      label: readingMode ? 'Exit reading mode' : 'Enter reading mode',
+      group: 'View',
+      run: () => setReadingMode((value) => !value),
+    },
+    {
+      id: 'density',
+      label: density === 'compact' ? 'Use comfortable spacing' : 'Use compact spacing',
+      group: 'View',
+      run: () => setDensity((value) => (value === 'compact' ? 'comfortable' : 'compact')),
+    },
+    {
+      id: 'sidebar',
+      label: sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar',
+      group: 'View',
+      run: () => setSidebarCollapsed((value) => !value),
+    },
+    {
+      id: 'settings',
+      label: 'Runtime settings',
+      group: 'Workspace',
+      run: () => openSettings('runtimes'),
+    },
+    ...doc.cells.map((cell, index) => ({
+      id: `cell-${cell.id}`,
+      label: `Go to cell #${index + 1} · ${CELL_LABELS[cell.kind]}`,
+      group: 'Cells',
+      keywords: cell.source.slice(0, 80),
+      run: () => goToCell(cell.id),
+    })),
+  ];
+
   return (
-    <div className="app">
-      <aside className="sidebar" aria-label="Workspace">
-        <div className="brand">
-          <div className="brandmark">τ</div>
-          <div className="brand-text">
-            <b>Tau</b>
-            <small>MATHEMATICAL WORKSPACE</small>
+    <div className="app" data-density={density} data-reading={readingMode ? 'on' : undefined}>
+      <aside
+        className={`sidebar${sidebarCollapsed ? ' collapsed' : ''}`}
+        aria-label="Workspace"
+        style={sidebarCollapsed ? undefined : { width: sidebarWidth, flexBasis: sidebarWidth }}
+      >
+        <div className="sidebar-top">
+          <div className="brand">
+            <div className="brandmark">τ</div>
+            {!sidebarCollapsed && (
+              <div className="brand-text">
+                <b>Tau</b>
+                <small>MATHEMATICAL WORKSPACE</small>
+              </div>
+            )}
           </div>
+          <button
+            type="button"
+            className="icon-only sidebar-collapse"
+            onClick={() => setSidebarCollapsed((value) => !value)}
+            title={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+            aria-label={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+            aria-pressed={sidebarCollapsed}
+          >
+            {sidebarCollapsed ? <PanelLeftOpen size={14} /> : <PanelLeftClose size={14} />}
+          </button>
         </div>
 
         <button
           type="button"
           className="add-cell-trigger"
-          onClick={() => setShowAddCell(true)}
+          onClick={() => openAddCell(null)}
           title="Add a cell"
         >
-          <Plus size={15} /> Add cell
+          <Plus size={15} /> {!sidebarCollapsed && 'Add cell'}
         </button>
 
         <section className="side-section">
-          <span className="side-label">RUNTIMES</span>
+          {!sidebarCollapsed && <span className="side-label">RUNTIMES</span>}
           <div className="runtime-list" aria-label="Local runtimes">
             {runtimes.map(([label, available]) => (
-              <span
+              <button
                 key={label}
+                type="button"
                 className={`runtime-row ${available ? 'on' : ''}`}
-                title={available ? `${label} detected` : `${label} not detected`}
+                title={`${label} ${available ? 'detected' : 'not detected'} · open settings`}
+                onClick={() => openSettings('runtimes')}
               >
                 <i className={available ? 'dot green' : 'dot'} />
-                <span>{label}</span>
-                <small>{available ? 'ready' : 'missing'}</small>
-              </span>
+                {!sidebarCollapsed && (
+                  <>
+                    <span>{label}</span>
+                    <small>{available ? 'ready' : 'missing'}</small>
+                  </>
+                )}
+              </button>
             ))}
           </div>
         </section>
 
+        {!sidebarCollapsed && (
+          <section className="side-section">
+            <span className="side-label">OUTLINE</span>
+            <div className="outline-list">
+              {doc.cells.map((cell, index) => (
+                <button
+                  key={cell.id}
+                  type="button"
+                  className={`outline-entry${activeCellId === cell.id ? ' active' : ''}`}
+                  title={cell.source.split('\n')[0]}
+                  onClick={() => goToCell(cell.id)}
+                >
+                  <span className={`kind-icon ${cell.kind}`}>
+                    <CellIcon kind={cell.kind} size={12} />
+                  </span>
+                  <span className="outline-label">
+                    {cell.source.trim().split('\n')[0] || CELL_LABELS[cell.kind]}
+                  </span>
+                  <small>#{index + 1}</small>
+                </button>
+              ))}
+            </div>
+          </section>
+        )}
+
         <section className="side-section">
-          <span className="side-label">WORKSPACE</span>
+          {!sidebarCollapsed && <span className="side-label">VIEW</span>}
           <div className="side-actions">
-            <button type="button" onClick={newDocument} title="New document">
+            <button
+              type="button"
+              onClick={() => setReadingMode((value) => !value)}
+              title="Toggle reading mode"
+              aria-pressed={readingMode}
+            >
+              <BookOpen size={14} />
+              {!sidebarCollapsed && (
+                <span>{readingMode ? 'Exit reading mode' : 'Reading mode'}</span>
+              )}
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                setDensity((value) => (value === 'compact' ? 'comfortable' : 'compact'))
+              }
+              title="Toggle cell spacing"
+            >
+              <Rows3 size={14} />
+              {!sidebarCollapsed && (
+                <span>{density === 'compact' ? 'Comfortable spacing' : 'Compact spacing'}</span>
+              )}
+            </button>
+          </div>
+        </section>
+
+        <section className="side-section">
+          {!sidebarCollapsed && <span className="side-label">WORKSPACE</span>}
+          <div className="side-actions">
+            <button type="button" onClick={() => void newDocument()} title="New document">
               <FilePlus2 size={14} />
-              <span>New document</span>
+              {!sidebarCollapsed && <span>New document</span>}
             </button>
             <button
               type="button"
@@ -600,25 +1306,44 @@ export default function App() {
               title={`Switch to ${nextTheme} mode`}
             >
               {theme === 'dark' ? <Sun size={14} /> : <Moon size={14} />}
-              <span>{theme === 'dark' ? 'Light mode' : 'Dark mode'}</span>
+              {!sidebarCollapsed && <span>{theme === 'dark' ? 'Light mode' : 'Dark mode'}</span>}
             </button>
-            <button type="button" onClick={() => setShowSettings(true)} title="Runtime settings">
+            <button type="button" onClick={() => openSettings('runtimes')} title="Runtime settings">
               <Settings2 size={14} />
-              <span>Runtime settings</span>
+              {!sidebarCollapsed && <span>Runtime settings</span>}
             </button>
           </div>
         </section>
 
         <div className="side-spacer" />
 
-        <p className="shortcut-hint">
-          <kbd>⌘S</kbd> save · <kbd>⌘O</kbd> open
-          <br />
-          <kbd>⌘↵</kbd> run or compile
-          <br />
-          Drag <b>⠿</b> to reorder cells
-        </p>
-        <span className="side-version">TAU 0.1.0 · LOCAL-FIRST</span>
+        {!sidebarCollapsed && (
+          <>
+            <p className="shortcut-hint">
+              <kbd>⌘K</kbd> commands · <kbd>⌘F</kbd> find
+              <br />
+              <kbd>⌘S</kbd> save · <kbd>⌘O</kbd> open
+              <br />
+              <kbd>⌘↵</kbd> run or compile
+              <br />
+              <kbd>⌘Z</kbd> undo · <kbd>⇧⌘Z</kbd> redo
+              <br />
+              <kbd>⌥⌘↑↓</kbd> move cell
+              <br />
+              <kbd>⌥⌘J/K</kbd> next / previous cell
+              <br />
+              Drag <b>⠿</b> to reorder cells
+            </p>
+            <span className="side-version">TAU 0.1.0 · LOCAL-FIRST</span>
+            <div
+              className="sidebar-resizer"
+              role="separator"
+              aria-orientation="vertical"
+              aria-label="Resize sidebar"
+              onPointerDown={startSidebarResize}
+            />
+          </>
+        )}
       </aside>
 
       <div className="app-main">
@@ -629,6 +1354,23 @@ export default function App() {
           onChange={handleFilePicked}
           hidden
         />
+
+        {pendingDraft && (
+          <div className="draft-banner" role="status">
+            <span>
+              Unsaved draft · {pendingDraft.doc.cells.length} cells ·{' '}
+              {new Date(pendingDraft.savedAt).toLocaleString()}
+            </span>
+            <div className="draft-actions">
+              <button type="button" className="ghost" onClick={discardDraft}>
+                Discard
+              </button>
+              <button type="button" className="run" onClick={restoreDraft}>
+                Restore
+              </button>
+            </div>
+          </div>
+        )}
 
         <header className="topbar">
           <div className="document-title">
@@ -645,10 +1387,28 @@ export default function App() {
               <span className={`saved ${dirty ? 'dirty' : ''}`}>
                 {dirty ? 'Unsaved changes' : filePath ? baseName(filePath) : 'Local document'}
               </span>
+              {readingMode && <span className="mode-tag">READING</span>}
             </div>
           </div>
 
           <div className="top-actions">
+            <button
+              type="button"
+              onClick={() => setCommandOpen(true)}
+              title="Command palette (⌘K)"
+              aria-label="Command palette"
+            >
+              <Command size={14} />
+            </button>
+            <button
+              type="button"
+              onClick={() => setSearchOpen(true)}
+              title="Find in notebook (⌘F)"
+              aria-label="Find in notebook"
+            >
+              <Search size={14} />
+            </button>
+            <span className="top-divider" />
             <button type="button" onClick={() => void saveDocument()} title="Save document (⌘S)">
               <Download size={14} /> Save
             </button>
@@ -656,6 +1416,38 @@ export default function App() {
               <FileUp size={14} /> Open
             </button>
             <span className="top-divider" />
+            <button
+              type="button"
+              onClick={undo}
+              disabled={historyStats.past === 0}
+              title="Undo (⌘Z)"
+              aria-label="Undo"
+            >
+              <Undo2 size={14} />
+            </button>
+            <button
+              type="button"
+              onClick={redo}
+              disabled={historyStats.future === 0}
+              title="Redo (⇧⌘Z)"
+              aria-label="Redo"
+            >
+              <Redo2 size={14} />
+            </button>
+            <span className="top-divider" />
+            <button
+              type="button"
+              onClick={() => void (runningAll ? stopAll() : runAll())}
+              disabled={docBusy || (!runningAll && runnableCount === 0)}
+              title={runningAll ? 'Stop all running cells' : 'Run every executable cell in order'}
+            >
+              {runningAll ? (
+                <Square size={12} fill="currentColor" />
+              ) : (
+                <Play size={12} fill="currentColor" />
+              )}
+              {runningAll ? 'Stop all' : 'Run all'}
+            </button>
             <button type="button" onClick={() => void exportTex()} disabled={!hasLatex}>
               <Download size={14} /> Export .tex
             </button>
@@ -675,33 +1467,78 @@ export default function App() {
           </div>
         </header>
 
+        {searchOpen && (
+          <NotebookSearch
+            query={searchQuery}
+            onQueryChange={setSearchQuery}
+            matchCount={searchMatches.length}
+            activeIndex={searchIndex}
+            onNext={() => stepSearch(1)}
+            onPrevious={() => stepSearch(-1)}
+            onClose={() => setSearchOpen(false)}
+          />
+        )}
+
         <main className="main notebook">
           <div className="cells">
             {doc.cells.map((cell, index) => (
-              <CellCard
+              <div
+                className={`cell-slot${searchFlashId === cell.id ? ' search-hit' : ''}`}
                 key={cell.id}
-                cell={cell}
-                index={index}
-                total={doc.cells.length}
-                busy={busyCells.has(cell.id)}
-                dragging={draggingId === cell.id}
-                onSourceChange={updateSource}
-                onRun={(target) => void runCell(target)}
-                onCompile={(target) => void compileCell(target)}
-                onDelete={deleteCell}
-                onDragStart={setDraggingId}
-                onDragEnd={() => setDraggingId(null)}
-                onDropOn={(targetId, position) => {
-                  if (draggingId) moveCellTo(draggingId, targetId, position);
-                  setDraggingId(null);
-                }}
-                onDuplicate={duplicateCell}
-                onClearOutput={clearCellOutput}
-                onCopySource={(text) => void copySource(text)}
-                onCopyOutput={(text) => void copyOutput(text)}
-                registerEditor={registerEditor}
-              />
+              >
+                <div className="cell-insert">
+                  <button
+                    type="button"
+                    onClick={() => openAddCell(index)}
+                    title="Insert a cell here"
+                    aria-label={`Insert a cell before cell ${index + 1}`}
+                  >
+                    <Plus size={12} />
+                  </button>
+                </div>
+                <CellCard
+                  cell={cell}
+                  index={index}
+                  total={doc.cells.length}
+                  busy={busyCells.has(cell.id)}
+                  dragging={draggingId === cell.id}
+                  active={activeCellId === cell.id}
+                  readingMode={readingMode}
+                  onSourceChange={updateSource}
+                  onRun={(target) => void runCell(target)}
+                  onCancel={(target) => void cancelCell(target)}
+                  onCompile={(target) => void compileCell(target)}
+                  onDelete={deleteCell}
+                  onDragStart={setDraggingId}
+                  onDragEnd={() => setDraggingId(null)}
+                  onDropOn={(targetId, position) => {
+                    if (draggingId) moveCellTo(draggingId, targetId, position);
+                    setDraggingId(null);
+                  }}
+                  onDuplicate={duplicateCell}
+                  onChangeKind={changeCellKind}
+                  onClearOutput={clearCellOutput}
+                  onCopySource={(text) => void copySource(text)}
+                  onCopyOutput={(text) => void copyOutput(text)}
+                  onFocusCell={(id) => {
+                    focusedCellRef.current = id;
+                    setActiveCellId(id);
+                  }}
+                  registerEditor={registerEditor}
+                  registerCard={registerCard}
+                />
+              </div>
             ))}
+            <div className="cell-insert end">
+              <button
+                type="button"
+                onClick={() => openAddCell(doc.cells.length)}
+                title="Add a cell at the end"
+                aria-label="Add a cell at the end"
+              >
+                <Plus size={12} />
+              </button>
+            </div>
           </div>
 
           <div className="statusbar">
@@ -726,11 +1563,13 @@ export default function App() {
         <SettingsModal
           settings={settings}
           tools={tools}
+          initialTab={settingsTab}
           onChange={(patch) => setSettings((previous) => ({ ...previous, ...patch }))}
           onReset={() => {
             setSettings({ ...DEFAULT_SETTINGS });
             setNotice({ message: 'Runtime settings reset', tone: 'info' });
           }}
+          onRecheck={() => void recheckTools()}
           onClose={() => setShowSettings(false)}
         />
       )}
@@ -744,6 +1583,24 @@ export default function App() {
           onClose={() => setShowAddCell(false)}
         />
       )}
+
+      {commandOpen && (
+        <CommandPalette actions={commands} onClose={() => setCommandOpen(false)} />
+      )}
+
+      {confirmState && (
+        <ConfirmModal
+          title={confirmState.title}
+          message={confirmState.message}
+          confirmLabel={confirmState.confirmLabel}
+          cancelLabel={confirmState.cancelLabel}
+          danger={confirmState.danger}
+          onConfirm={() => resolveConfirm(true)}
+          onCancel={() => resolveConfirm(false)}
+        />
+      )}
+
+      <ToastStack toasts={toasts} onDismiss={dismissToast} />
     </div>
   );
 }

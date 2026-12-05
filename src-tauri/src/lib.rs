@@ -1,9 +1,13 @@
 use serde::Serialize;
 use std::{
+    collections::HashMap,
     io::{Read, Write},
     path::PathBuf,
-    process::{Command, ExitStatus, Stdio},
-    sync::mpsc,
+    process::{Child, Command, ExitStatus, Stdio},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        mpsc, Arc, LazyLock, Mutex,
+    },
     thread,
     time::{Duration, Instant},
 };
@@ -17,6 +21,7 @@ struct RunResult {
     stderr: String,
     success: bool,
     timed_out: bool,
+    cancelled: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pdf_path: Option<String>,
 }
@@ -28,10 +33,21 @@ impl RunResult {
             stderr,
             success,
             timed_out,
+            cancelled: false,
             pdf_path: None,
         }
     }
 }
+
+/// A subprocess that can be stopped from another Tauri command.
+struct RunningProcess {
+    child: Mutex<Child>,
+    cancelled: AtomicBool,
+}
+
+/// Processes started from the UI, keyed by the run id supplied by the frontend.
+static RUNNING: LazyLock<Mutex<HashMap<String, Arc<RunningProcess>>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
 
 /// Return the configured executable when it is a non-empty string, otherwise the fallback.
 fn resolve_executable(executable: Option<String>, fallback: &str) -> String {
@@ -56,14 +72,31 @@ fn execution_timeout(seconds: Option<u64>) -> Duration {
 /// `Command::output()` cannot be cancelled, so we spawn the child manually and
 /// collect both pipes on dedicated threads. This keeps a runaway Sage or Lean
 /// process from hanging the whole app.
-fn run_command(mut command: Command, limit: Duration) -> Result<RunResult, String> {
+fn run_command(
+    mut command: Command,
+    limit: Duration,
+    run_id: Option<&str>,
+) -> Result<RunResult, String> {
     command
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
 
-    let mut child = command.spawn().map_err(|error| error.to_string())?;
+    let child = command.spawn().map_err(|error| error.to_string())?;
+    let process = Arc::new(RunningProcess {
+        child: Mutex::new(child),
+        cancelled: AtomicBool::new(false),
+    });
+    if let Some(id) = run_id {
+        if let Ok(mut running) = RUNNING.lock() {
+            running.insert(id.to_string(), process.clone());
+        }
+    }
 
+    let mut child = process
+        .child
+        .lock()
+        .map_err(|_| "Could not monitor the process".to_string())?;
     let mut stdout_pipe = child
         .stdout
         .take()
@@ -72,6 +105,8 @@ fn run_command(mut command: Command, limit: Duration) -> Result<RunResult, Strin
         .stderr
         .take()
         .ok_or_else(|| "Could not capture command errors".to_string())?;
+
+    drop(child);
 
     let (stdout_tx, stdout_rx) = mpsc::channel();
     let (stderr_tx, stderr_rx) = mpsc::channel();
@@ -90,6 +125,10 @@ fn run_command(mut command: Command, limit: Duration) -> Result<RunResult, Strin
     let started = Instant::now();
     let mut timed_out = false;
     let status: Option<ExitStatus> = loop {
+        let mut child = process
+            .child
+            .lock()
+            .map_err(|_| "Could not monitor the process".to_string())?;
         match child.try_wait() {
             Ok(Some(status)) => break Some(status),
             Ok(None) if started.elapsed() >= limit => {
@@ -97,20 +136,39 @@ fn run_command(mut command: Command, limit: Duration) -> Result<RunResult, Strin
                 let _ = child.kill();
                 break child.wait().ok();
             }
-            Ok(None) => thread::sleep(Duration::from_millis(20)),
+            Ok(None) if process.cancelled.load(Ordering::SeqCst) => {
+                let _ = child.kill();
+                break child.wait().ok();
+            }
+            Ok(None) => {}
             Err(error) => {
                 let _ = child.kill();
+                drop(child);
+                if let Some(id) = run_id {
+                    if let Ok(mut running) = RUNNING.lock() {
+                        running.remove(id);
+                    }
+                }
                 return Err(format!("Could not monitor the process: {error}"));
             }
         }
+        drop(child);
+        thread::sleep(Duration::from_millis(20));
     };
+    let cancelled = process.cancelled.load(Ordering::SeqCst);
+    if let Some(id) = run_id {
+        if let Ok(mut running) = RUNNING.lock() {
+            running.remove(id);
+        }
+    }
 
     // A killed process can leave a grandchild holding the pipe open. Bound the
     // drain wait so the UI still receives a result instead of hanging forever.
     let drain_timeout = Duration::from_secs(5);
     let stdout = stdout_rx.recv_timeout(drain_timeout).unwrap_or_default();
     let stderr = stderr_rx.recv_timeout(drain_timeout).unwrap_or_default();
-    let success = !timed_out && status.map(|status| status.success()).unwrap_or(false);
+    let success =
+        !timed_out && !cancelled && status.map(|status| status.success()).unwrap_or(false);
 
     let mut stderr = String::from_utf8_lossy(&stderr).into_owned();
     if timed_out {
@@ -121,14 +179,39 @@ fn run_command(mut command: Command, limit: Duration) -> Result<RunResult, Strin
             "Execution timed out after {} second(s) and was stopped.",
             limit.as_secs()
         ));
+    } else if cancelled {
+        if !stderr.is_empty() && !stderr.ends_with('\n') {
+            stderr.push('\n');
+        }
+        stderr.push_str("Execution cancelled.");
     }
 
-    Ok(RunResult::new(
+    let mut result = RunResult::new(
         String::from_utf8_lossy(&stdout).into_owned(),
         stderr,
         success,
         timed_out,
-    ))
+    );
+    result.cancelled = cancelled;
+    Ok(result)
+}
+
+/// Stop a running cell by the run id the frontend passed to its run command.
+#[tauri::command]
+fn cancel_run(run_id: String) -> bool {
+    let process = RUNNING
+        .lock()
+        .ok()
+        .and_then(|running| running.get(&run_id).cloned());
+    let Some(process) = process else {
+        return false;
+    };
+    process.cancelled.store(true, Ordering::SeqCst);
+    process
+        .child
+        .lock()
+        .map(|mut child| child.kill().is_ok())
+        .unwrap_or(false)
 }
 
 #[tauri::command]
@@ -136,10 +219,11 @@ fn run_sage(
     code: String,
     executable: Option<String>,
     timeout_secs: Option<u64>,
+    run_id: Option<String>,
 ) -> Result<RunResult, String> {
     let mut command = Command::new(resolve_executable(executable, "sage"));
     command.arg("-c").arg(code);
-    run_command(command, execution_timeout(timeout_secs)).map_err(|error| {
+    run_command(command, execution_timeout(timeout_secs), run_id.as_deref()).map_err(|error| {
         format!("Could not start SageMath. Check the executable path in Settings. Details: {error}")
     })
 }
@@ -149,10 +233,11 @@ fn run_python(
     code: String,
     executable: Option<String>,
     timeout_secs: Option<u64>,
+    run_id: Option<String>,
 ) -> Result<RunResult, String> {
     let mut command = Command::new(resolve_executable(executable, "python3"));
     command.arg("-c").arg(code);
-    run_command(command, execution_timeout(timeout_secs)).map_err(|error| {
+    run_command(command, execution_timeout(timeout_secs), run_id.as_deref()).map_err(|error| {
         format!("Could not start Python. Check the executable path in Settings. Details: {error}")
     })
 }
@@ -163,6 +248,7 @@ fn run_lean(
     executable: Option<String>,
     project_dir: Option<String>,
     timeout_secs: Option<u64>,
+    run_id: Option<String>,
 ) -> Result<RunResult, String> {
     let bin = resolve_executable(executable, "lean");
 
@@ -205,13 +291,14 @@ fn run_lean(
     };
 
     // The temporary file stays alive until the command has finished reading it.
-    let mut result = run_command(command, execution_timeout(timeout_secs)).map_err(|error| {
-        format!(
-            "Could not start Lean. Check the Lean installation and project settings. Details: {error}"
-        )
-    })?;
+    let mut result = run_command(command, execution_timeout(timeout_secs), run_id.as_deref())
+        .map_err(|error| {
+            format!(
+                "Could not start Lean. Check the Lean installation and project settings. Details: {error}"
+            )
+        })?;
 
-    if !result.success && !has_project && code.contains("import Mathlib") {
+    if !result.success && !result.cancelled && !has_project && code.contains("import Mathlib") {
         result.stderr.push_str(
             "\n\nHint: Mathlib is not available because no Lake project is configured. Remove \
              `import Mathlib` to use core Lean, or create a project with Mathlib (`lake update`, \
@@ -227,6 +314,7 @@ fn compile_latex(
     source: String,
     engine: Option<String>,
     timeout_secs: Option<u64>,
+    run_id: Option<String>,
 ) -> Result<RunResult, String> {
     let dir = tempfile::tempdir()
         .map_err(|error| format!("Could not create a temp directory: {error}"))?;
@@ -241,9 +329,10 @@ fn compile_latex(
         "tau-export.tex",
     ]);
 
-    let mut run = run_command(command, execution_timeout(timeout_secs)).map_err(|error| {
-        format!("Could not start LaTeX. Check the engine path in Settings. Details: {error}")
-    })?;
+    let mut run = run_command(command, execution_timeout(timeout_secs), run_id.as_deref())
+        .map_err(|error| {
+            format!("Could not start LaTeX. Check the engine path in Settings. Details: {error}")
+        })?;
 
     if run.success {
         let pdf = dir.path().join("tau-export.pdf");
@@ -366,6 +455,7 @@ pub fn run() {
             run_python,
             run_lean,
             compile_latex,
+            cancel_run,
             check_tools,
             read_document,
             write_document,
@@ -418,7 +508,8 @@ mod tests {
     fn captures_stdout_and_success() {
         let mut command = Command::new("/bin/echo");
         command.arg("hello tau");
-        let result = run_command(command, Duration::from_secs(5)).expect("command should run");
+        let result =
+            run_command(command, Duration::from_secs(5), None).expect("command should run");
         assert!(result.success);
         assert!(!result.timed_out);
         assert_eq!(result.stdout.trim(), "hello tau");
@@ -430,10 +521,31 @@ mod tests {
         let mut command = Command::new("/bin/sleep");
         command.arg("30");
         let started = Instant::now();
-        let result = run_command(command, Duration::from_millis(150)).expect("command should run");
+        let result =
+            run_command(command, Duration::from_millis(150), None).expect("command should run");
         assert!(!result.success);
         assert!(result.timed_out);
         assert!(started.elapsed() < Duration::from_secs(3));
         assert!(result.stderr.contains("timed out"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn cancels_a_running_command() {
+        let run_id = "tau-test-cancel";
+        let handle = thread::spawn(move || {
+            let mut command = Command::new("/bin/sleep");
+            command.arg("30");
+            run_command(command, Duration::from_secs(30), Some(run_id))
+        });
+        thread::sleep(Duration::from_millis(300));
+        assert!(cancel_run("tau-test-cancel".to_string()));
+        let result = handle
+            .join()
+            .expect("thread should finish")
+            .expect("command should run");
+        assert!(result.cancelled);
+        assert!(!result.success);
+        assert!(result.stderr.contains("cancelled"));
     }
 }

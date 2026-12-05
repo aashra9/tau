@@ -1,7 +1,9 @@
-import { useEffect } from 'react';
-import { X } from 'lucide-react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { Search, X } from 'lucide-react';
 import type { CellKind } from '../types';
 import { CELL_LABELS } from '../lib/document';
+import { loadPreference, savePreference } from '../lib/preferences';
+import { useModalFocus } from '../lib/modalFocus';
 import { CellIcon } from './CellIcon';
 
 interface AddCellModalProps {
@@ -9,27 +11,63 @@ interface AddCellModalProps {
   onClose: () => void;
 }
 
-const OPTIONS: ReadonlyArray<{ kind: CellKind; description: string }> = [
-  { kind: 'text', description: 'Plain notes without rendering' },
-  { kind: 'markdown', description: 'Prose, lists, code and inline math' },
-  { kind: 'latex', description: 'Rendered LaTeX and display math' },
-  { kind: 'sage', description: 'Run SageMath locally' },
-  { kind: 'python', description: 'Run Python 3 locally' },
-  { kind: 'lean', description: 'Check Lean 4 proofs locally' },
+const LAST_KIND_KEY = 'tau.last-cell-kind';
+
+const OPTIONS: ReadonlyArray<{ kind: CellKind; description: string; keywords: string }> = [
+  { kind: 'text', description: 'Plain notes without rendering', keywords: 'plain note' },
+  { kind: 'markdown', description: 'Prose, lists, code and inline math', keywords: 'md prose' },
+  { kind: 'latex', description: 'Rendered LaTeX and display math', keywords: 'tex math' },
+  { kind: 'sage', description: 'Run SageMath locally', keywords: 'sage math python' },
+  { kind: 'python', description: 'Run Python 3 locally', keywords: 'py code' },
+  { kind: 'lean', description: 'Check Lean 4 proofs locally', keywords: 'proof theorem' },
 ];
 
 export function AddCellModal({ onPick, onClose }: AddCellModalProps) {
+  const [query, setQuery] = useState('');
+  const [active, setActive] = useState(() => {
+    const last = loadPreference<CellKind | null>(LAST_KIND_KEY, null);
+    const index = OPTIONS.findIndex((option) => option.kind === last);
+    return index >= 0 ? index : 0;
+  });
+  const dialogRef = useRef<HTMLDivElement>(null);
+  const listRef = useRef<HTMLDivElement>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const previousQuery = useRef(query);
+  const close = useCallback(() => onClose(), [onClose]);
+  useModalFocus(dialogRef, close);
+
   useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') onClose();
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [onClose]);
+    inputRef.current?.focus();
+  }, []);
+
+  const needle = query.trim().toLowerCase();
+  const filtered = needle
+    ? OPTIONS.filter((option) =>
+        `${CELL_LABELS[option.kind]} ${option.description} ${option.keywords}`
+          .toLowerCase()
+          .includes(needle),
+      )
+    : OPTIONS;
+
+  const pick = (kind: CellKind) => {
+    savePreference(LAST_KIND_KEY, kind);
+    onPick(kind);
+  };
+
+  useEffect(() => {
+    if (previousQuery.current !== query) setActive(0);
+    previousQuery.current = query;
+  }, [query]);
+
+  useEffect(() => {
+    const node = listRef.current?.querySelector<HTMLElement>(`[data-index="${active}"]`);
+    node?.scrollIntoView({ block: 'nearest' });
+  }, [active]);
 
   return (
-    <div className="modal-backdrop" onClick={onClose}>
+    <div className="modal-backdrop" onClick={close}>
       <div
+        ref={dialogRef}
         className="modal add-cell-modal"
         role="dialog"
         aria-modal="true"
@@ -39,16 +77,52 @@ export function AddCellModal({ onPick, onClose }: AddCellModalProps) {
         <div className="modal-title">
           <div>
             <h2 id="add-cell-title">Add a cell</h2>
-            <p>Choose the kind of cell to append to the notebook.</p>
+            <p>Choose the kind of cell to insert into the notebook.</p>
           </div>
-          <button type="button" onClick={onClose} aria-label="Close add cell dialog">
+          <button type="button" onClick={close} aria-label="Close add cell dialog">
             <X size={17} />
           </button>
         </div>
 
-        <div className="cell-picker">
-          {OPTIONS.map(({ kind, description }) => (
-            <button key={kind} type="button" className="cell-picker-option" onClick={() => onPick(kind)}>
+        <div className="picker-search">
+          <Search size={14} />
+          <input
+            ref={inputRef}
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === 'ArrowDown') {
+                event.preventDefault();
+                setActive((index) => Math.min(index + 1, filtered.length - 1));
+              } else if (event.key === 'ArrowUp') {
+                event.preventDefault();
+                setActive((index) => Math.max(index - 1, 0));
+              } else if (event.key === 'Enter') {
+                event.preventDefault();
+                if (filtered[active]) pick(filtered[active].kind);
+              }
+            }}
+            placeholder="Filter cell types…"
+            aria-label="Filter cell types"
+            aria-activedescendant={filtered[active] ? `picker-${filtered[active].kind}` : undefined}
+            spellCheck={false}
+          />
+        </div>
+
+        <div className="cell-picker" role="listbox" aria-label="Cell types" ref={listRef}>
+          {filtered.length === 0 && <p className="command-empty">No matching cell types.</p>}
+          {filtered.map(({ kind, description }, index) => (
+            <button
+              key={kind}
+              id={`picker-${kind}`}
+              type="button"
+              role="option"
+              aria-selected={index === active}
+              data-index={index}
+              className={`cell-picker-option${index === active ? ' active' : ''}`}
+              onPointerMove={() => setActive(index)}
+              onClick={() => pick(kind)}
+            >
               <span className={`kind-icon ${kind}`}>
                 <CellIcon kind={kind} size={15} />
               </span>

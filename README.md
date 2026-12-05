@@ -53,8 +53,11 @@ npm run test:rust   # Rust unit tests (timeouts, command execution)
 - **Cell options**: the `…` menu can duplicate a cell, copy its source or output, clear output, or delete it.
 - **Light/dark mode**: switch from the left pane; the choice is remembered on this device.
 - **Open / Save** use native macOS file dialogs. Documents are written as UTF-8 JSON with the `.tau` extension.
+- **Undo / redo**: structural edits (add, delete, duplicate, reorder, clear output) can be undone with the toolbar buttons or `⌘Z` / `⇧⌘Z`. Text editing keeps the editor's native undo.
+- **Draft recovery**: unsaved edits are autosaved locally and offered back after a crash or restart.
+- **Run controls**: each executable cell can be run or cancelled, and **Run all** executes every SageMath, Python, and Lean cell in order with a **Stop all** action. The last execution time is shown in the cell header.
 - **Runtime settings** (executable paths, Lean project directory, timeout) are remembered on this device via local storage.
-- **Keyboard shortcuts**: `⌘S` save, `⌘O` open, `⌘↵` run or compile the focused cell.
+- **Keyboard shortcuts**: `⌘S` save, `⌘O` open, `⌘↵` run or compile the focused cell, `⌥⌘↑/↓` move the focused cell, `⌥⌘J/K` focus the next/previous cell, `⇧⌘D` duplicate.
 - **Timeouts**: every SageMath, Python, Lean, and LaTeX subprocess is stopped after the configured timeout (120 seconds by default) so a runaway cell cannot hang the app.
 - **LaTeX**: the live preview renders basic inline and display math. Each LaTeX cell can be compiled individually, or use `Compile PDF` in the notebook header to compile all LaTeX cells into one PDF with an **Open PDF** action.
 - **Markdown**: the preview renders headings, paragraphs, lists, blockquotes, fenced code, emphasis, inline code, and inline math. Raw HTML is never injected.
@@ -62,7 +65,9 @@ npm run test:rust   # Rust unit tests (timeouts, command execution)
 
 ## Lean + Mathlib
 
-For proofs importing Mathlib, create or use a Lake project with Mathlib already installed, then open Tau Settings and set **Lean project directory** to that project. Tau executes `lake env lean <temporary-file>` from that directory. For a standalone Lean installation, leave the project directory blank.
+For proofs importing Mathlib, create or use a Lake project with Mathlib already installed, then open Tau Settings and set **Lean project directory** to that project (the folder button opens a native picker). Tau executes `lake env lean <temporary-file>` from that directory. For a standalone Lean installation, leave the project directory blank.
+
+Lean errors are parsed into clickable diagnostics with line/column locations; selecting one jumps to that position in the cell source.
 
 Tau checks for Mathlib at `<project>/.lake/packages/mathlib` in **Settings**. It is intentionally not shown in the main runtime list for now. The built-in Lean cell uses core Lean so it runs without Mathlib; add `import Mathlib` only after configuring a Mathlib project. If Mathlib is missing:
 
@@ -108,10 +113,10 @@ When opening a file, Tau repairs recoverable issues (missing titles/ids, unknown
 ## Current MVP limitations
 
 - This is an initial prototype, not a production-safe code sandbox. SageMath, Python, and Lean cells execute with the current user's OS permissions. Only run code you trust.
-- Execution has a timeout but no manual cancellation button or streaming output.
+- Execution has a timeout and manual cancellation, but output is not streamed while a cell runs.
 - LaTeX export compiles only LaTeX cells; Markdown and code cells are not yet incorporated into the PDF.
 - The live preview supports a deliberately small LaTeX/Markdown subset. It is not a full renderer.
-- SageMath, Python, and Lean cells run independently; there is no shared kernel, multi-cell execution, or variable persistence between cells.
+- SageMath, Python, and Lean cells run independently; there is no shared kernel or variable persistence between cells.
 
 ## Security note
 

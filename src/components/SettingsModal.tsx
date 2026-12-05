@@ -1,13 +1,29 @@
-import { X } from 'lucide-react';
+import { useCallback, useRef, useState } from 'react';
+import { FolderOpen, RefreshCw, X } from 'lucide-react';
+import { open as openDialog } from '@tauri-apps/plugin-dialog';
 import type { RuntimeSettings, ToolStatus } from '../types';
+import { useModalFocus } from '../lib/modalFocus';
+
+export type SettingsTab = 'runtimes' | 'lean' | 'latex' | 'advanced';
 
 interface SettingsModalProps {
   settings: RuntimeSettings;
   tools: ToolStatus;
+  initialTab?: SettingsTab;
   onChange: (patch: Partial<RuntimeSettings>) => void;
   onReset: () => void;
+  onRecheck: () => void;
   onClose: () => void;
 }
+
+const IN_TAURI = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
+
+const TABS: ReadonlyArray<{ id: SettingsTab; label: string }> = [
+  { id: 'runtimes', label: 'Runtimes' },
+  { id: 'lean', label: 'Lean' },
+  { id: 'latex', label: 'LaTeX' },
+  { id: 'advanced', label: 'Advanced' },
+];
 
 function ToolState({ label, available }: { label: string; available: boolean }) {
   return (
@@ -18,17 +34,81 @@ function ToolState({ label, available }: { label: string; available: boolean }) 
   );
 }
 
+interface PathFieldProps {
+  label: string;
+  value: string;
+  placeholder: string;
+  directory?: boolean;
+  onChange: (value: string) => void;
+}
+
+function PathField({ label, value, placeholder, directory = false, onChange }: PathFieldProps) {
+  const browse = async () => {
+    if (!IN_TAURI) return;
+    try {
+      const selection = await openDialog({
+        title: directory ? `Choose ${label}` : `Choose ${label} executable`,
+        directory,
+        multiple: false,
+      });
+      if (typeof selection === 'string' && selection) onChange(selection);
+    } catch {
+      // The native picker is unavailable; the path can still be typed by hand.
+    }
+  };
+
+  return (
+    <label>
+      {label}
+      <div className="input-row">
+        <input
+          value={value}
+          onChange={(event) => onChange(event.target.value)}
+          placeholder={placeholder}
+          spellCheck={false}
+        />
+        <button
+          type="button"
+          onClick={() => void browse()}
+          title={directory ? 'Choose a folder' : 'Choose an executable'}
+          aria-label={directory ? `Choose ${label} folder` : `Choose ${label} executable`}
+          disabled={!IN_TAURI}
+        >
+          <FolderOpen size={15} />
+        </button>
+      </div>
+    </label>
+  );
+}
+
 export function SettingsModal({
   settings,
   tools,
+  initialTab = 'runtimes',
   onChange,
   onReset,
+  onRecheck,
   onClose,
 }: SettingsModalProps) {
+  const [tab, setTab] = useState<SettingsTab>(initialTab);
+  const [checking, setChecking] = useState(false);
+  const dialogRef = useRef<HTMLDivElement>(null);
+  const close = useCallback(() => onClose(), [onClose]);
+  useModalFocus(dialogRef, close);
+
+  const hasProject = settings.leanProject.trim().length > 0;
+
+  const recheck = () => {
+    setChecking(true);
+    onRecheck();
+    window.setTimeout(() => setChecking(false), 600);
+  };
+
   return (
-    <div className="modal-backdrop" onClick={onClose}>
+    <div className="modal-backdrop" onClick={close}>
       <div
-        className="modal"
+        ref={dialogRef}
+        className="modal settings-modal"
         role="dialog"
         aria-modal="true"
         aria-labelledby="settings-title"
@@ -39,96 +119,155 @@ export function SettingsModal({
             <h2 id="settings-title">Runtime settings</h2>
             <p>Configure local executables on this Mac. Settings are remembered on this device.</p>
           </div>
-          <button type="button" onClick={onClose} aria-label="Close settings">
+          <button type="button" onClick={close} aria-label="Close settings">
             <X size={17} />
           </button>
         </div>
 
-        <label>
-          SageMath executable
-          <input
-            value={settings.sagePath}
-            onChange={(event) => onChange({ sagePath: event.target.value })}
-            placeholder="/opt/homebrew/bin/sage"
-            spellCheck={false}
-          />
-        </label>
-
-        <label>
-          Python executable
-          <input
-            value={settings.pythonPath}
-            onChange={(event) => onChange({ pythonPath: event.target.value })}
-            placeholder="python3"
-            spellCheck={false}
-          />
-        </label>
-
-        <label>
-          Lean executable
-          <input
-            value={settings.leanPath}
-            onChange={(event) => onChange({ leanPath: event.target.value })}
-            placeholder="/Users/you/.elan/bin/lean"
-            spellCheck={false}
-          />
-        </label>
-
-        <label>
-          Lean project directory (optional)
-          <input
-            value={settings.leanProject}
-            onChange={(event) => onChange({ leanProject: event.target.value })}
-            placeholder="/path/to/your/mathlib-project"
-            spellCheck={false}
-          />
-        </label>
-
-        <label>
-          LaTeX engine
-          <input
-            value={settings.latexPath}
-            onChange={(event) => onChange({ latexPath: event.target.value })}
-            placeholder="/Library/TeX/texbin/pdflatex"
-            spellCheck={false}
-          />
-        </label>
-
-        <label>
-          Execution timeout (seconds)
-          <input
-            type="number"
-            min={1}
-            max={3600}
-            value={settings.timeoutSecs}
-            onChange={(event) =>
-              onChange({ timeoutSecs: Number.parseInt(event.target.value, 10) || 1 })
-            }
-          />
-        </label>
-
-        <p className="hint">
-          For Mathlib imports, set the Lean project directory to a Lake project with Mathlib
-          installed. Tau runs `lake env lean` from that directory, and the Mathlib check looks for
-          `.lake/packages/mathlib` inside the project. Runaway cells are stopped after the timeout.
-        </p>
-
-        <div className="runtime-checks">
-          <ToolState label="SageMath" available={tools.sage} />
-          <ToolState label="Python" available={tools.python} />
-          <ToolState label="Lean" available={tools.lean} />
-          <ToolState label="Mathlib project" available={tools.mathlib} />
-          <ToolState label="LaTeX" available={tools.pdflatex} />
+        <div className="settings-tabs" role="tablist" aria-label="Settings sections">
+          {TABS.map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              role="tab"
+              aria-selected={tab === item.id}
+              className={tab === item.id ? 'active' : ''}
+              onClick={() => setTab(item.id)}
+            >
+              {item.label}
+            </button>
+          ))}
         </div>
 
-        <div className="modal-actions">
-          <button type="button" className="ghost" onClick={onReset}>
-            Reset defaults
-          </button>
-          <button type="button" className="run save-settings" onClick={onClose}>
-            Done
-          </button>
+        <div className="settings-body" role="tabpanel">
+          {tab === 'runtimes' && (
+            <>
+              <PathField
+                label="SageMath executable"
+                value={settings.sagePath}
+                placeholder="/opt/homebrew/bin/sage"
+                onChange={(sagePath) => onChange({ sagePath })}
+              />
+              <PathField
+                label="Python executable"
+                value={settings.pythonPath}
+                placeholder="python3"
+                onChange={(pythonPath) => onChange({ pythonPath })}
+              />
+              <PathField
+                label="Lean executable"
+                value={settings.leanPath}
+                placeholder="/Users/you/.elan/bin/lean"
+                onChange={(leanPath) => onChange({ leanPath })}
+              />
+              <PathField
+                label="LaTeX engine"
+                value={settings.latexPath}
+                placeholder="/Library/TeX/texbin/pdflatex"
+                onChange={(latexPath) => onChange({ latexPath })}
+              />
+
+              <div className="runtime-checks">
+                <ToolState label="SageMath" available={tools.sage} />
+                <ToolState label="Python" available={tools.python} />
+                <ToolState label="Lean" available={tools.lean} />
+                <ToolState label="LaTeX" available={tools.pdflatex} />
+              </div>
+
+              <button type="button" className="ghost recheck" onClick={recheck} disabled={checking}>
+                <RefreshCw size={13} className={checking ? 'spin' : ''} />
+                {checking ? 'Checking…' : 'Recheck runtimes'}
+              </button>
+            </>
+          )}
+
+          {tab === 'lean' && (
+            <>
+              <PathField
+                label="Lean project directory (optional)"
+                value={settings.leanProject}
+                placeholder="/path/to/your/mathlib-project"
+                directory
+                onChange={(leanProject) => onChange({ leanProject })}
+              />
+              <p className="lean-mode">
+                <i className={hasProject ? 'dot green' : 'dot'} />
+                {hasProject
+                  ? tools.mathlib
+                    ? 'Lake project with Mathlib detected'
+                    : 'Lake project configured · Mathlib not detected'
+                  : 'Core Lean mode · no Lake project'}
+              </p>
+              <p className="hint">
+                For Mathlib imports, point this at a Lake project with Mathlib installed. Tau runs
+                `lake env lean` from that directory and checks for `.lake/packages/mathlib`. Leave
+                it blank for core Lean.
+              </p>
+              <div className="runtime-checks">
+                <ToolState label="Lean" available={tools.lean} />
+                <ToolState label="Mathlib project" available={tools.mathlib} />
+              </div>
+            </>
+          )}
+
+          {tab === 'latex' && (
+            <>
+              <PathField
+                label="LaTeX engine"
+                value={settings.latexPath}
+                placeholder="/Library/TeX/texbin/pdflatex"
+                onChange={(latexPath) => onChange({ latexPath })}
+              />
+              <div className="runtime-checks">
+                <ToolState label="LaTeX" available={tools.pdflatex} />
+              </div>
+              <p className="hint">
+                LaTeX cells compile with this engine. Use **Compile** on a single cell or **Compile
+                PDF** in the top bar to combine every LaTeX cell.
+              </p>
+            </>
+          )}
+
+          {tab === 'advanced' && (
+            <>
+              <label>
+                Execution timeout (seconds)
+                <input
+                  type="number"
+                  min={1}
+                  max={3600}
+                  value={settings.timeoutSecs}
+                  onChange={(event) =>
+                    onChange({ timeoutSecs: Number.parseInt(event.target.value, 10) || 1 })
+                  }
+                />
+              </label>
+              <p className="hint">
+                Every SageMath, Python, Lean, and LaTeX subprocess is stopped after this many
+                seconds. Individual cells can also be cancelled while they run.
+              </p>
+              <div className="modal-actions inline-actions">
+                <button type="button" className="ghost" onClick={onReset}>
+                  Reset defaults
+                </button>
+                <button type="button" className="run save-settings" onClick={close}>
+                  Done
+                </button>
+              </div>
+            </>
+          )}
         </div>
+
+        {tab !== 'advanced' && (
+          <div className="modal-actions">
+            <button type="button" className="ghost" onClick={onReset}>
+              Reset defaults
+            </button>
+            <button type="button" className="run save-settings" onClick={close}>
+              Done
+            </button>
+          </div>
+        )}
       </div>
     </div>
   );

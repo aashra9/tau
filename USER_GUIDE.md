@@ -105,7 +105,7 @@ npm run build       # frontend production build
 
 1. Start Tau with `npm run tauri dev`.
 2. Open **Settings** using the gear button in the top-right corner.
-3. Set the executable paths for the runtimes you use. For Mathlib, also set the **Lean project directory**.
+3. Set the executable paths for the runtimes you use. For Mathlib, also set the **Lean project directory** with the folder button or by typing the path. The line below the field shows whether Tau is in **Core Lean mode** or using a **Lake project**, and whether Mathlib was detected.
 4. Close Settings. The runtime rows in the left pane update automatically.
 5. Edit any cell, then use its **Run** button for SageMath/Python/Lean or **Compile** for LaTeX.
 6. Save with **Save** or `⌘S`.
@@ -119,7 +119,7 @@ Runtime settings are remembered on this device.
 Tau uses a docked left pane and one broad notebook column:
 
 - **Left pane** — the Tau brand, a single **Add cell** button, runtime status, and workspace options (light/dark mode and Settings). It stays fixed to the left edge while the notebook scrolls.
-- **Top bar** — editable document title, cell count, save state, and document actions (Save, Open, Export `.tex`, Compile PDF, Open PDF).
+- **Top bar** — editable document title, cell count, save state, and document actions (Save, Open, Undo/Redo, Run all/Stop all, Export `.tex`, Compile PDF, Open PDF).
 - **Cells** — every cell is stacked vertically and uses the full notebook width. Each cell has a compact header, editor, preview, and output.
 
 The cells in this build are **Text**, **Markdown**, **LaTeX**, **SageMath**, **Python**, and **Lean 4**.
@@ -128,13 +128,16 @@ The cells in this build are **Text**, **Markdown**, **LaTeX**, **SageMath**, **P
 
 Every cell is always visible and editable in the single main pane. Cells are shown in document order with a number (`#1`, `#2`, …). There is no separate outline or active-cell selection.
 
-- **Run** appears on SageMath, Python, and Lean 4 cells.
+- **Run** appears on SageMath, Python, and Lean 4 cells. While a cell is running, the same button becomes **Cancel**, which stops that subprocess immediately.
+- **Run all** in the top bar executes every executable cell in document order; **Stop all** cancels the current cell and stops the queue. The last run time is shown in each cell header.
 - **Compile** appears on LaTeX cells and compiles just that cell.
 - Use the **eye** button in a cell header to hide or show its source. When the source is hidden, the header and the preview are merged so the preview uses the freed space.
 - Click the **OUTPUT** chip in the header to collapse or expand that cell's output. When collapsed, only the chip remains instead of a full output header.
 - Drag the **grip handle** at the left of a cell header to move the cell above or below another cell. There are no separate move buttons.
 - Open the **…** menu for Duplicate, Copy source, Copy output, Clear output, and Delete.
+- Use the **Undo** and **Redo** buttons (or `⌘Z` / `⇧⌘Z` outside a text editor) for structural changes.
 - `⌘↵` while editing a cell runs or compiles that cell.
+- Lean errors are shown as clickable diagnostics; select one to jump to its line in the source. Raw compiler output stays available under **Raw output**.
 
 The **light/dark** toggle is in the left pane. Your choice is remembered on this device.
 
@@ -298,9 +301,14 @@ Because Tau is launched as a desktop app, it may not inherit your shell's `PATH`
 | `⌘S` | Save document |
 | `⌘O` | Open document |
 | `⌘↵` | Run the focused SageMath/Python/Lean cell, or compile the focused LaTeX cell |
-| `Esc` | Close Settings |
+| `⌘Z` | Undo the last structural change (outside a text editor) |
+| `⇧⌘Z` | Redo |
+| `⌥⌘↑` / `⌥⌘↓` | Move the focused cell up or down |
+| `⌥⌘K` / `⌥⌘J` | Focus the previous or next cell |
+| `⇧⌘D` | Duplicate the focused cell |
+| `Esc` | Close Settings or the add-cell picker |
 
-On non-macOS platforms, use `Ctrl` instead of `⌘`.
+On non-macOS platforms, use `Ctrl` instead of `⌘` and `Alt` instead of `⌥`.
 
 ---
 
@@ -469,9 +477,8 @@ Tau executes SageMath, Python, and Lean with your current OS user permissions. I
 
 ## 12. Current limitations
 
-- No manual cancellation button or streaming output; execution is controlled by the timeout.
+- Output is not streamed while a cell runs; it appears when execution finishes or is cancelled.
 - LaTeX export only includes LaTeX cells.
 - The Markdown/LaTeX preview is a small subset, not a full renderer.
 - Each executable cell runs in a fresh process; no shared kernel or variables.
-- No multi-cell execution: each cell's **Run** button executes only that cell.
 - Settings are per-device, not stored in the document.
