@@ -7,7 +7,9 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
 } from 'react';
 import {
+  AlertTriangle,
   Braces,
+  Check,
   ChevronDown,
   ChevronRight,
   ChevronUp,
@@ -20,6 +22,7 @@ import {
   Loader2,
   MoreHorizontal,
   Play,
+  Settings2,
   Square,
   Terminal,
   Trash2,
@@ -42,10 +45,15 @@ interface CellCardProps {
   dragging: boolean;
   active: boolean;
   readingMode: boolean;
+  collapsed: boolean;
   onSourceChange: (id: string, source: string) => void;
   onRun: (cell: Cell) => void;
   onCancel: (cell: Cell) => void;
   onCompile: (cell: Cell) => void;
+  onRunFromHere: (id: string) => void;
+  onRunAbove: (id: string) => void;
+  onOpenSettings: (tab: 'runtimes' | 'lean' | 'latex') => void;
+  onToggleCollapsed: (id: string) => void;
   onDelete: (id: string) => void;
   onDragStart: (id: string) => void;
   onDragEnd: () => void;
@@ -76,10 +84,15 @@ export function CellCard({
   dragging,
   active,
   readingMode,
+  collapsed,
   onSourceChange,
   onRun,
   onCancel,
   onCompile,
+  onRunFromHere,
+  onRunAbove,
+  onOpenSettings,
+  onToggleCollapsed,
   onDelete,
   onDragStart,
   onDragEnd,
@@ -95,7 +108,6 @@ export function CellCard({
 }: CellCardProps) {
   const [showInput, setShowInput] = useState(true);
   const [showOutput, setShowOutput] = useState(true);
-  const [collapsed, setCollapsed] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [convertOpen, setConvertOpen] = useState(false);
   const [wrapOutput, setWrapOutput] = useState(true);
@@ -116,6 +128,13 @@ export function CellCard({
         ? 'Write Markdown here…'
         : 'Write your mathematics here…';
   const statusDot = cell.status === 'ok' ? 'green' : cell.status === 'error' ? 'red' : '';
+  const settingsTarget: 'runtimes' | 'lean' | 'latex' =
+    cell.kind === 'lean' ? 'lean' : cell.kind === 'latex' ? 'latex' : 'runtimes';
+  const configurationError =
+    cell.status === 'error' &&
+    /not found|no such file|command not found|executable|mathlib|olean|enoent|spawn|path/i.test(
+      cell.output ?? '',
+    );
   const diagnostics =
     cell.kind === 'lean' && cell.output ? parseLeanDiagnostics(cell.output) : [];
   const outputSpans = cell.output ? parseAnsi(cell.output) : [];
@@ -242,7 +261,7 @@ export function CellCard({
             aria-expanded={!collapsed}
             aria-label={collapsed ? 'Expand cell' : 'Collapse cell'}
             title={collapsed ? 'Expand cell' : 'Collapse cell'}
-            onClick={() => setCollapsed((value) => !value)}
+            onClick={() => onToggleCollapsed(cell.id)}
           >
             {collapsed ? <ChevronRight size={13} /> : <ChevronDown size={13} />}
           </button>
@@ -276,10 +295,45 @@ export function CellCard({
         </div>
 
         <div className="cell-actions">
+          {cell.status && (
+            <span
+              className={`cell-status ${cell.status}`}
+              title={
+                cell.status === 'running'
+                  ? 'Running'
+                  : cell.status === 'ok'
+                    ? 'Last run succeeded'
+                    : 'Last run failed'
+              }
+            >
+              {cell.status === 'running' ? (
+                <Loader2 size={11} className="spin" />
+              ) : cell.status === 'ok' ? (
+                <Check size={11} />
+              ) : (
+                <AlertTriangle size={11} />
+              )}
+              <span className="cell-status-label">
+                {cell.status === 'running' ? 'Running' : cell.status === 'ok' ? 'OK' : 'Error'}
+              </span>
+            </span>
+          )}
+
           {cell.elapsedMs !== undefined && (
             <span className="elapsed-tag" title="Last execution time">
               {formatDuration(cell.elapsedMs)}
             </span>
+          )}
+
+          {configurationError && (
+            <button
+              type="button"
+              className="cell-error-action"
+              onClick={() => onOpenSettings(settingsTarget)}
+              title={`Open ${settingsTarget} settings to fix this`}
+            >
+              <Settings2 size={12} /> Settings
+            </button>
           )}
 
           <button
@@ -293,12 +347,22 @@ export function CellCard({
             {showInput ? <EyeOff size={13} /> : <Eye size={13} />}
           </button>
 
+          <button
+            type="button"
+            className="copy-source icon-only hover-action"
+            title="Copy cell source"
+            aria-label="Copy cell source"
+            onClick={() => onCopySource(cell.source)}
+          >
+            <ClipboardCopy size={13} />
+          </button>
+
           {cell.output !== undefined && (
             <button
               type="button"
               className={`output-chip${showOutput ? ' on' : ''}`}
               onClick={() => setShowOutput((visible) => !visible)}
-              aria-expanded={showOutput}
+              aria-pressed={showOutput}
               title={showOutput ? 'Hide output' : 'Show output'}
             >
               <Terminal size={12} /> OUTPUT <i className={`dot ${statusDot}`} />
@@ -343,6 +407,23 @@ export function CellCard({
             </button>
             {menuOpen && (
               <div className="cell-menu" role="menu">
+                <button
+                  type="button"
+                  role="menuitem"
+                  disabled={busy}
+                  onClick={menuItem(() => onRunFromHere(cell.id))}
+                >
+                  <Play size={13} /> Run from here
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  disabled={busy}
+                  onClick={menuItem(() => onRunAbove(cell.id))}
+                >
+                  <Play size={13} /> Run above
+                </button>
+                <div className="cell-menu-separator" role="separator" />
                 <button type="button" role="menuitem" onClick={menuItem(() => onDuplicate(cell.id))}>
                   <CopyPlus size={13} /> Duplicate
                 </button>
@@ -491,7 +572,7 @@ export function CellCard({
                     <pre className={wrapOutput ? 'wrap' : ''}>{cell.output}</pre>
                   </details>
                 </>
-              ) : (
+              ) : cell.output.trim() ? (
                 <pre className={wrapOutput ? 'wrap' : ''}>
                   {outputSpans.map((span, spanIndex) => (
                     <span
@@ -505,6 +586,8 @@ export function CellCard({
                     </span>
                   ))}
                 </pre>
+              ) : (
+                <p className="output-empty">No output yet. Run the cell to see its result here.</p>
               )}
             </div>
           )}

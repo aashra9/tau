@@ -69,6 +69,7 @@ function PathField({ label, value, placeholder, directory = false, onChange }: P
         />
         <button
           type="button"
+          className="icon-only"
           onClick={() => void browse()}
           title={directory ? 'Choose a folder' : 'Choose an executable'}
           aria-label={directory ? `Choose ${label} folder` : `Choose ${label} executable`}
@@ -119,7 +120,7 @@ export function SettingsModal({
             <h2 id="settings-title">Runtime settings</h2>
             <p>Configure local executables on this Mac. Settings are remembered on this device.</p>
           </div>
-          <button type="button" onClick={close} aria-label="Close settings">
+          <button type="button" className="icon-only" onClick={close} aria-label="Close settings">
             <X size={17} />
           </button>
         </div>

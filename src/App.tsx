@@ -9,6 +9,7 @@ import {
   FileDown,
   FilePlus2,
   FileUp,
+  Keyboard,
   Loader2,
   Moon,
   PanelLeftClose,
@@ -30,6 +31,7 @@ import { CommandPalette, type CommandAction } from './components/CommandPalette'
 import { ConfirmModal, type ConfirmOptions } from './components/ConfirmModal';
 import { NotebookSearch } from './components/NotebookSearch';
 import { SettingsModal, type SettingsTab } from './components/SettingsModal';
+import { ShortcutCheatSheet } from './components/ShortcutCheatSheet';
 import { ToastStack, type Toast } from './components/ToastStack';
 import { loadPreference, savePreference } from './lib/preferences';
 import {
@@ -84,6 +86,10 @@ function baseName(path: string): string {
   return path.split(/[\\/]/).pop() || path;
 }
 
+function isRunnableCell(cell: Cell): boolean {
+  return cell.kind === 'sage' || cell.kind === 'python' || cell.kind === 'lean';
+}
+
 export default function App() {
   const [doc, setDoc] = useState<TauDocument>(INITIAL_DOCUMENT);
   const [busyCells, setBusyCells] = useState<ReadonlySet<string>>(() => new Set());
@@ -128,6 +134,12 @@ export default function App() {
   const [readingMode, setReadingMode] = useState(() =>
     loadPreference('tau.reading-mode', false),
   );
+  const [collapsedCells, setCollapsedCells] = useState<string[]>(() =>
+    loadPreference<string[]>('tau.collapsed-cells', []),
+  );
+  const [outlineFilter, setOutlineFilter] = useState('');
+  const [showShortcuts, setShowShortcuts] = useState(false);
+  const [scrolled, setScrolled] = useState(false);
   const [toasts, setToasts] = useState<Toast[]>([]);
   const [confirmState, setConfirmState] = useState<
     (ConfirmOptions & { resolve: (value: boolean) => void }) | null
@@ -313,6 +325,15 @@ export default function App() {
   useEffect(() => {
     savePreference('tau.reading-mode', readingMode);
   }, [readingMode]);
+  useEffect(() => {
+    savePreference('tau.collapsed-cells', collapsedCells);
+  }, [collapsedCells]);
+
+  const toggleCellCollapsed = useCallback((id: string) => {
+    setCollapsedCells((current) =>
+      current.includes(id) ? current.filter((entry) => entry !== id) : [...current, id],
+    );
+  }, []);
 
   // Probe the configured executables, debouncing while path fields are edited.
   useEffect(() => {
@@ -406,7 +427,7 @@ export default function App() {
         const elapsedMs = Math.round(performance.now() - startedAt);
         patchCell(id, {
           output: selectResultOutput(result),
-          status: result.success ? 'ok' : 'error',
+          status: result.cancelled ? undefined : result.success ? 'ok' : 'error',
           elapsedMs,
         });
         setNotice({
@@ -445,30 +466,65 @@ export default function App() {
     }
   }, []);
 
-  const runAll = useCallback(async () => {
-    if (runningAllRef.current) return;
-    const targets = docRef.current.cells.filter(
-      (cell) => cell.kind === 'sage' || cell.kind === 'python' || cell.kind === 'lean',
-    );
+  const runSequence = useCallback(
+    async (targets: Cell[], message: string) => {
+      if (runningAllRef.current || targets.length === 0) return;
+      runningAllRef.current = true;
+      runAllCancelledRef.current = false;
+      setRunningAll(true);
+      setNotice({ message, tone: 'info' });
+      try {
+        for (const target of targets) {
+          if (runAllCancelledRef.current) break;
+          const current = docRef.current.cells.find((cell) => cell.id === target.id);
+          if (current) await runCell(current);
+        }
+      } finally {
+        runningAllRef.current = false;
+        setRunningAll(false);
+      }
+    },
+    [runCell],
+  );
+
+  const runAll = useCallback(() => {
+    const targets = docRef.current.cells.filter(isRunnableCell);
     if (targets.length === 0) {
       setNotice({ message: 'Add a SageMath, Python, or Lean cell first', tone: 'error' });
       return;
     }
-    runningAllRef.current = true;
-    runAllCancelledRef.current = false;
-    setRunningAll(true);
-    setNotice({ message: `Running ${targets.length} cells in order…`, tone: 'info' });
-    try {
-      for (const target of targets) {
-        if (runAllCancelledRef.current) break;
-        const current = docRef.current.cells.find((cell) => cell.id === target.id);
-        if (current) await runCell(current);
+    void runSequence(targets, `Running ${targets.length} cells in order…`);
+  }, [runSequence]);
+
+  const runFromHere = useCallback(
+    (id: string) => {
+      const cells = docRef.current.cells;
+      const start = cells.findIndex((cell) => cell.id === id);
+      if (start < 0) return;
+      const targets = cells.slice(start).filter(isRunnableCell);
+      if (targets.length === 0) {
+        setNotice({ message: 'No executable cells from here', tone: 'error' });
+        return;
       }
-    } finally {
-      runningAllRef.current = false;
-      setRunningAll(false);
-    }
-  }, [runCell]);
+      void runSequence(targets, `Running ${targets.length} cells from this point…`);
+    },
+    [runSequence],
+  );
+
+  const runAbove = useCallback(
+    (id: string) => {
+      const cells = docRef.current.cells;
+      const end = cells.findIndex((cell) => cell.id === id);
+      if (end < 0) return;
+      const targets = cells.slice(0, end).filter(isRunnableCell);
+      if (targets.length === 0) {
+        setNotice({ message: 'No executable cells above this one', tone: 'error' });
+        return;
+      }
+      void runSequence(targets, `Running ${targets.length} cells above this one…`);
+    },
+    [runSequence],
+  );
 
   const stopAll = useCallback(async () => {
     runAllCancelledRef.current = true;
@@ -654,6 +710,7 @@ export default function App() {
     setDirty(false);
     setFilePath('');
     setPdfPath('');
+    setCollapsedCells([]);
     clearDraft();
     setPendingDraft(null);
     historyRef.current = { past: [], future: [] };
@@ -668,6 +725,7 @@ export default function App() {
       setDirty(false);
       setFilePath(sourcePath);
       setPdfPath('');
+      setCollapsedCells([]);
       clearDraft();
       setPendingDraft(null);
       historyRef.current = { past: [], future: [] };
@@ -1004,8 +1062,11 @@ export default function App() {
           setShowAddCell(false);
           return;
         }
+        if (showShortcuts) {
+          setShowShortcuts(false);
+          return;
+        }
       }
-      if (!event.metaKey && !event.ctrlKey) return;
 
       const target = event.target as HTMLElement | null;
       const typing =
@@ -1013,7 +1074,17 @@ export default function App() {
         target instanceof HTMLInputElement ||
         target?.isContentEditable === true;
 
-      if (event.key.toLowerCase() === 'k') {
+      if (event.key === '?' && !typing && !event.metaKey && !event.ctrlKey && !event.altKey) {
+        event.preventDefault();
+        setShowShortcuts((open) => !open);
+        return;
+      }
+      if (!event.metaKey && !event.ctrlKey) return;
+
+      if (event.key === '/') {
+        event.preventDefault();
+        setShowShortcuts((open) => !open);
+      } else if (event.key.toLowerCase() === 'k') {
         event.preventDefault();
         setCommandOpen((open) => !open);
       } else if (event.key.toLowerCase() === 'f') {
@@ -1062,6 +1133,7 @@ export default function App() {
     searchOpen,
     showAddCell,
     showSettings,
+    showShortcuts,
     undo,
   ]);
 
@@ -1073,9 +1145,15 @@ export default function App() {
   ] as const;
   const nextTheme = theme === 'dark' ? 'light' : 'dark';
   const hasLatex = doc.cells.some((cell) => cell.kind === 'latex');
-  const runnableCount = doc.cells.filter(
-    (cell) => cell.kind === 'sage' || cell.kind === 'python' || cell.kind === 'lean',
-  ).length;
+  const runnableCount = doc.cells.filter(isRunnableCell).length;
+  const readyRuntimes = runtimes.filter(([, available]) => available).length;
+  const outlineCells = doc.cells
+    .map((cell, index) => ({ cell, index }))
+    .filter(({ cell }) => {
+      const needle = outlineFilter.trim().toLowerCase();
+      if (!needle) return true;
+      return `${cell.source} ${CELL_LABELS[cell.kind]}`.toLowerCase().includes(needle);
+    });
   const noticeTone = notice.tone;
 
   const commands: CommandAction[] = [
@@ -1104,6 +1182,13 @@ export default function App() {
       group: 'Notebook',
       hint: '⌘F',
       run: () => setSearchOpen(true),
+    },
+    {
+      id: 'shortcuts',
+      label: 'Keyboard shortcuts',
+      group: 'Help',
+      hint: '?',
+      run: () => setShowShortcuts(true),
     },
     {
       id: 'save',
@@ -1242,8 +1327,18 @@ export default function App() {
         {!sidebarCollapsed && (
           <section className="side-section">
             <span className="side-label">OUTLINE</span>
+            <div className="outline-filter">
+              <Search size={11} />
+              <input
+                value={outlineFilter}
+                onChange={(event) => setOutlineFilter(event.target.value)}
+                placeholder="Filter cells…"
+                aria-label="Filter outline"
+                spellCheck={false}
+              />
+            </div>
             <div className="outline-list">
-              {doc.cells.map((cell, index) => (
+              {outlineCells.map(({ cell, index }) => (
                 <button
                   key={cell.id}
                   type="button"
@@ -1260,6 +1355,9 @@ export default function App() {
                   <small>#{index + 1}</small>
                 </button>
               ))}
+              {outlineCells.length === 0 && (
+                <p className="outline-empty">No cells match “{outlineFilter}”.</p>
+              )}
             </div>
           </section>
         )}
@@ -1284,6 +1382,7 @@ export default function App() {
                 setDensity((value) => (value === 'compact' ? 'comfortable' : 'compact'))
               }
               title="Toggle cell spacing"
+              aria-pressed={density === 'comfortable'}
             >
               <Rows3 size={14} />
               {!sidebarCollapsed && (
@@ -1319,7 +1418,12 @@ export default function App() {
 
         {!sidebarCollapsed && (
           <>
-            <p className="shortcut-hint">
+            <button
+              type="button"
+              className="shortcut-hint shortcut-trigger"
+              onClick={() => setShowShortcuts(true)}
+              title="Show all keyboard shortcuts"
+            >
               <kbd>⌘K</kbd> commands · <kbd>⌘F</kbd> find
               <br />
               <kbd>⌘S</kbd> save · <kbd>⌘O</kbd> open
@@ -1333,7 +1437,9 @@ export default function App() {
               <kbd>⌥⌘J/K</kbd> next / previous cell
               <br />
               Drag <b>⠿</b> to reorder cells
-            </p>
+              <br />
+              <kbd>?</kbd> all shortcuts
+            </button>
             <span className="side-version">TAU 0.1.0 · LOCAL-FIRST</span>
             <div
               className="sidebar-resizer"
@@ -1372,7 +1478,7 @@ export default function App() {
           </div>
         )}
 
-        <header className="topbar">
+        <header className={`topbar${scrolled ? ' scrolled' : ''}`}>
           <div className="document-title">
             <span className="eyebrow">NOTEBOOK</span>
             <input
@@ -1394,6 +1500,7 @@ export default function App() {
           <div className="top-actions">
             <button
               type="button"
+              className="icon-only"
               onClick={() => setCommandOpen(true)}
               title="Command palette (⌘K)"
               aria-label="Command palette"
@@ -1402,22 +1509,33 @@ export default function App() {
             </button>
             <button
               type="button"
+              className="icon-only"
               onClick={() => setSearchOpen(true)}
               title="Find in notebook (⌘F)"
               aria-label="Find in notebook"
             >
               <Search size={14} />
             </button>
+            <button
+              type="button"
+              className="icon-only"
+              onClick={() => setShowShortcuts(true)}
+              title="Keyboard shortcuts (?)"
+              aria-label="Keyboard shortcuts"
+            >
+              <Keyboard size={14} />
+            </button>
             <span className="top-divider" />
             <button type="button" onClick={() => void saveDocument()} title="Save document (⌘S)">
-              <Download size={14} /> Save
+              <Download size={14} /> <span className="btn-label">Save</span>
             </button>
             <button type="button" onClick={() => void openDocument()} title="Open document (⌘O)">
-              <FileUp size={14} /> Open
+              <FileUp size={14} /> <span className="btn-label">Open</span>
             </button>
             <span className="top-divider" />
             <button
               type="button"
+              className="icon-only"
               onClick={undo}
               disabled={historyStats.past === 0}
               title="Undo (⌘Z)"
@@ -1427,6 +1545,7 @@ export default function App() {
             </button>
             <button
               type="button"
+              className="icon-only"
               onClick={redo}
               disabled={historyStats.future === 0}
               title="Redo (⇧⌘Z)"
@@ -1437,6 +1556,7 @@ export default function App() {
             <span className="top-divider" />
             <button
               type="button"
+              className={runningAll ? 'stop' : 'primary'}
               onClick={() => void (runningAll ? stopAll() : runAll())}
               disabled={docBusy || (!runningAll && runnableCount === 0)}
               title={runningAll ? 'Stop all running cells' : 'Run every executable cell in order'}
@@ -1446,10 +1566,10 @@ export default function App() {
               ) : (
                 <Play size={12} fill="currentColor" />
               )}
-              {runningAll ? 'Stop all' : 'Run all'}
+              <span className="btn-label">{runningAll ? 'Stop all' : 'Run all'}</span>
             </button>
             <button type="button" onClick={() => void exportTex()} disabled={!hasLatex}>
-              <Download size={14} /> Export .tex
+              <Download size={14} /> <span className="btn-label">Export .tex</span>
             </button>
             <button
               type="button"
@@ -1457,11 +1577,11 @@ export default function App() {
               disabled={docBusy || !hasLatex}
             >
               {docBusy ? <Loader2 size={14} className="spin" /> : <FileDown size={14} />}
-              {docBusy ? 'Compiling' : 'Compile PDF'}
+              <span className="btn-label">{docBusy ? 'Compiling' : 'Compile PDF'}</span>
             </button>
             {pdfPath && (
               <button type="button" onClick={() => void openPdf()} title={pdfPath}>
-                <ExternalLink size={14} /> Open PDF
+                <ExternalLink size={14} /> <span className="btn-label">Open PDF</span>
               </button>
             )}
           </div>
@@ -1479,7 +1599,10 @@ export default function App() {
           />
         )}
 
-        <main className="main notebook">
+        <main
+          className="main notebook"
+          onScroll={(event) => setScrolled(event.currentTarget.scrollTop > 8)}
+        >
           <div className="cells">
             {doc.cells.map((cell, index) => (
               <div
@@ -1504,10 +1627,15 @@ export default function App() {
                   dragging={draggingId === cell.id}
                   active={activeCellId === cell.id}
                   readingMode={readingMode}
+                  collapsed={collapsedCells.includes(cell.id)}
                   onSourceChange={updateSource}
                   onRun={(target) => void runCell(target)}
                   onCancel={(target) => void cancelCell(target)}
                   onCompile={(target) => void compileCell(target)}
+                  onRunFromHere={runFromHere}
+                  onRunAbove={runAbove}
+                  onOpenSettings={openSettings}
+                  onToggleCollapsed={toggleCellCollapsed}
                   onDelete={deleteCell}
                   onDragStart={setDraggingId}
                   onDragEnd={() => setDraggingId(null)}
@@ -1554,7 +1682,18 @@ export default function App() {
               />
               {notice.message}
             </span>
-            <span>TAU 0.1.0 · OFFLINE-FIRST</span>
+            <span className="status-meta">
+              {busyCells.size > 0 ? (
+                <span className="running-count">
+                  <Loader2 size={10} className="spin" /> Running {busyCells.size}…
+                </span>
+              ) : (
+                <span>
+                  {readyRuntimes}/{runtimes.length} runtimes ready
+                </span>
+              )}
+              <span>TAU 0.1.0 · OFFLINE-FIRST</span>
+            </span>
           </div>
         </main>
       </div>
@@ -1587,6 +1726,8 @@ export default function App() {
       {commandOpen && (
         <CommandPalette actions={commands} onClose={() => setCommandOpen(false)} />
       )}
+
+      {showShortcuts && <ShortcutCheatSheet onClose={() => setShowShortcuts(false)} />}
 
       {confirmState && (
         <ConfirmModal

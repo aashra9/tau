@@ -2262,3 +2262,303 @@ a:focus-visible {
   flex-direction: column;
   gap: 6px;
 }
+
+/* --- Button system and interface polish --- */
+button {
+  transition:
+    background-color var(--transition),
+    border-color var(--transition),
+    color var(--transition),
+    opacity var(--transition),
+    box-shadow var(--transition),
+    transform 80ms ease;
+}
+button:not(:disabled):active {
+  transform: translateY(1px);
+}
+@media (prefers-reduced-motion: reduce) {
+  button:not(:disabled):active {
+    transform: none;
+  }
+}
+
+/* Shared icon-button hit area */
+.icon-only {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 5px;
+  border-radius: var(--radius-xs);
+}
+.top-actions button.icon-only {
+  width: 28px;
+  height: 28px;
+  padding: 0;
+}
+.cell-actions button.icon-only {
+  width: 24px;
+  height: 24px;
+  padding: 0;
+}
+.icon-only:hover:not(:disabled) {
+  background: var(--bg-head-nested);
+  border-color: var(--border-faint);
+  color: var(--text-hover-soft);
+}
+
+/* Primary and stop actions in the top bar */
+.top-actions button.primary {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--accent-text);
+  font-weight: 700;
+}
+.top-actions button.primary:hover:not(:disabled) {
+  border-color: var(--accent-hover);
+  background: var(--accent-hover);
+  color: var(--accent-text);
+}
+.top-actions button.stop {
+  border-color: var(--err);
+  background: transparent;
+  color: var(--err);
+  font-weight: 700;
+}
+.top-actions button.stop:hover:not(:disabled) {
+  border-color: var(--err);
+  background: var(--err);
+  color: var(--bg);
+}
+.top-actions button.stop:disabled {
+  opacity: 0.5;
+}
+
+/* Cell run / stop hierarchy */
+.cell-actions button.run {
+  border: 1px solid var(--accent);
+  padding: 4px 9px;
+  font-weight: 700;
+}
+.cell-actions button.run.cancel {
+  border-color: var(--err);
+  background: transparent;
+  color: var(--err);
+}
+.cell-actions button.run.cancel:hover {
+  border-color: var(--err);
+  background: var(--err);
+  color: var(--bg);
+}
+
+/* Toggle states are always visible, not just on hover */
+.side-actions button[aria-pressed='true'] {
+  border-color: var(--border-on);
+  background: var(--bg-selected);
+  color: var(--text-strong);
+}
+.side-actions button[aria-pressed='true'] svg {
+  color: var(--accent-ink);
+}
+.output-tools button[aria-pressed='true'] {
+  border-color: var(--border-on);
+  background: var(--bg-selected);
+  color: var(--accent-ink);
+}
+
+/* Cell status chip, error action and hover-only quick actions */
+.cell-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 6px;
+  border: 1px solid var(--border-pill);
+  border-radius: 999px;
+  color: var(--text-hint);
+  font: 8px ui-monospace;
+  letter-spacing: 0.5px;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+.cell-status.ok {
+  border-color: var(--border-on);
+  color: var(--ok);
+}
+.cell-status.error {
+  border-color: var(--warn-border);
+  color: var(--err);
+}
+.cell-status.running {
+  color: var(--text-pill-on);
+}
+.cell-actions button.cell-error-action {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 7px;
+  border: 1px solid var(--err);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--err);
+  font: 600 8.5px ui-sans-serif;
+}
+.cell-actions button.cell-error-action:hover {
+  background: var(--err);
+  color: var(--bg);
+}
+.cell-actions .hover-action {
+  opacity: 0;
+}
+.cell-card:hover .cell-actions .hover-action,
+.cell-actions .hover-action:focus-visible {
+  opacity: 1;
+}
+.cell-menu-separator {
+  height: 1px;
+  margin: 4px 6px;
+  background: var(--border-faint);
+}
+
+/* Outline filter and empty state */
+.outline-filter {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 7px;
+  border: 1px solid var(--border-faint);
+  border-radius: var(--radius-sm);
+  background: var(--bg-input);
+  color: var(--text-hint);
+}
+.outline-filter input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  outline: none;
+  background: none;
+  color: var(--text-input);
+  font: 10px ui-sans-serif;
+}
+.outline-filter:focus-within {
+  border-color: var(--focus-border);
+}
+.outline-empty {
+  margin: 4px 6px;
+  color: var(--text-hint);
+  font-size: 9px;
+}
+
+/* Shortcut hint as a button */
+.shortcut-trigger {
+  display: block;
+  width: calc(100% - 4px);
+  padding: 6px 4px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: none;
+  text-align: left;
+  cursor: pointer;
+}
+.shortcut-trigger:hover {
+  border-color: var(--border-faint);
+  background: var(--bg-head-nested);
+}
+
+/* Shortcut cheat sheet */
+.shortcuts-modal {
+  width: 620px;
+}
+.shortcut-groups {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 18px 26px;
+}
+.shortcut-group {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+}
+.shortcut-group h3 {
+  margin: 0 0 4px;
+  color: var(--text-head);
+  font: 600 9px ui-monospace;
+  letter-spacing: 1px;
+  text-transform: uppercase;
+}
+.shortcut-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  color: var(--text-secondary);
+  font-size: 10.5px;
+}
+.shortcut-row kbd {
+  flex: 0 0 auto;
+  padding: 2px 5px;
+  border: 1px solid var(--border-muted);
+  border-radius: 4px;
+  background: var(--bg-head);
+  color: var(--text-kbd);
+  font: 9px ui-monospace;
+  white-space: nowrap;
+}
+
+/* Top bar shadow once the notebook scrolls */
+.topbar {
+  transition: box-shadow var(--transition);
+}
+.topbar.scrolled {
+  box-shadow: 0 6px 18px var(--shadow-sticky);
+}
+
+/* Active cell ring should not double up with the focus ring */
+.cell-card.active {
+  box-shadow: 0 0 0 1px var(--border-selected);
+}
+.cell-card.active:focus-within {
+  border-color: var(--focus-border);
+  box-shadow: none;
+}
+
+/* Empty output placeholder */
+.output-empty {
+  margin: 0;
+  padding: 12px 16px;
+  color: var(--text-hint);
+  font: 10px ui-monospace;
+}
+
+/* Status bar runtime summary */
+.status-meta {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+.running-count {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--text-pill-on);
+}
+
+/* Narrow windows: keep the top bar to icons instead of wrapping */
+@media (max-width: 1180px) {
+  .top-actions .btn-label {
+    display: none;
+  }
+  .top-actions button {
+    width: 28px;
+    height: 28px;
+    padding: 0;
+    justify-content: center;
+  }
+  .top-actions .top-divider {
+    margin: 0 1px;
+  }
+}
+@media (max-width: 980px) {
+  .doc-meta {
+    display: none;
+  }
+}

@@ -79,7 +79,12 @@ export function AddCellModal({ onPick, onClose }: AddCellModalProps) {
             <h2 id="add-cell-title">Add a cell</h2>
             <p>Choose the kind of cell to insert into the notebook.</p>
           </div>
-          <button type="button" onClick={close} aria-label="Close add cell dialog">
+          <button
+            type="button"
+            className="icon-only"
+            onClick={close}
+            aria-label="Close add cell dialog"
+          >
             <X size={17} />
           </button>
         </div>

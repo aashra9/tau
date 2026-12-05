@@ -118,26 +118,29 @@ Runtime settings are remembered on this device.
 
 Tau uses a docked left pane and one broad notebook column:
 
-- **Left pane** — the Tau brand, a single **Add cell** button, runtime status, and workspace options (light/dark mode and Settings). It stays fixed to the left edge while the notebook scrolls.
-- **Top bar** — editable document title, cell count, save state, and document actions (Save, Open, Undo/Redo, Run all/Stop all, Export `.tex`, Compile PDF, Open PDF).
+- **Left pane** — the Tau brand, **Add cell**, runtime status (each row opens Settings), a filterable cell outline, view toggles (reading mode, cell spacing), and workspace actions (new document, light/dark mode, Settings). It stays fixed to the left edge while the notebook scrolls, and can be collapsed to an icon rail or resized by dragging its right edge.
+- **Top bar** — editable document title, cell count, save state, and document actions (command palette, find, shortcut sheet, Save, Open, Undo/Redo, Run all/Stop all, Export `.tex`, Compile PDF, Open PDF). On narrow windows the action labels collapse to icons.
 - **Cells** — every cell is stacked vertically and uses the full notebook width. Each cell has a compact header, editor, preview, and output.
 
 The cells in this build are **Text**, **Markdown**, **LaTeX**, **SageMath**, **Python**, and **Lean 4**.
 
 ### Notebook cells
 
-Every cell is always visible and editable in the single main pane. Cells are shown in document order with a number (`#1`, `#2`, …). There is no separate outline or active-cell selection.
+Every cell is always visible and editable in the single main pane. Cells are shown in document order with a number (`#1`, `#2`, …); the cell you last interacted with is highlighted, and the left-pane outline marks it too.
 
-- **Run** appears on SageMath, Python, and Lean 4 cells. While a cell is running, the same button becomes **Cancel**, which stops that subprocess immediately.
-- **Run all** in the top bar executes every executable cell in document order; **Stop all** cancels the current cell and stops the queue. The last run time is shown in each cell header.
+- **Run** appears on SageMath, Python, and Lean 4 cells. While a cell is running, the same button becomes **Cancel**, which stops that subprocess immediately. A status chip shows Running, OK, or Error, plus the last run time.
+- **Run all** in the top bar executes every executable cell in document order; **Stop all** cancels the current cell and stops the queue. The `…` menu also offers Run from here and Run above.
+- If a cell fails, a **Settings** button appears next to its status and opens the matching settings tab (Lean, LaTeX, or runtimes).
 - **Compile** appears on LaTeX cells and compiles just that cell.
 - Use the **eye** button in a cell header to hide or show its source. When the source is hidden, the header and the preview are merged so the preview uses the freed space.
 - Click the **OUTPUT** chip in the header to collapse or expand that cell's output. When collapsed, only the chip remains instead of a full output header.
+- Use the chevron at the left of a cell header to collapse the entire cell to one line; the collapsed state is remembered.
 - Drag the **grip handle** at the left of a cell header to move the cell above or below another cell. There are no separate move buttons.
-- Open the **…** menu for Duplicate, Copy source, Copy output, Clear output, and Delete.
+- Open the **…** menu for Run from here, Run above, Duplicate, Convert to…, Copy source, Copy output, Clear output, and Delete. Deleting or clearing output shows an Undo toast.
 - Use the **Undo** and **Redo** buttons (or `⌘Z` / `⇧⌘Z` outside a text editor) for structural changes.
 - `⌘↵` while editing a cell runs or compiles that cell.
 - Lean errors are shown as clickable diagnostics; select one to jump to its line in the source. Raw compiler output stays available under **Raw output**.
+- Output supports ANSI colors, line-wrap toggling, resizing, and copying.
 
 The **light/dark** toggle is in the left pane. Your choice is remembered on this device.
 
@@ -153,6 +156,8 @@ Click **Add cell** in the left pane, then choose a type:
 | **SageMath** | Computation |
 | **Python** | General-purpose computation |
 | **Lean 4** | Formal proofs |
+
+To insert at a specific position, hover between two cells (or above the first) and click the **+** divider, or use **Add cell** and the new cell is appended. The picker has a filter box, supports arrow keys plus `Enter`, and remembers the last type you chose.
 
 ### Saving and opening
 
@@ -298,6 +303,9 @@ Because Tau is launched as a desktop app, it may not inherit your shell's `PATH`
 
 | Shortcut | Action |
 | --- | --- |
+| `⌘K` | Open the command palette |
+| `⌘F` | Find in sources and outputs |
+| `?` or `⌘/` | Show the shortcut sheet |
 | `⌘S` | Save document |
 | `⌘O` | Open document |
 | `⌘↵` | Run the focused SageMath/Python/Lean cell, or compile the focused LaTeX cell |
@@ -306,7 +314,7 @@ Because Tau is launched as a desktop app, it may not inherit your shell's `PATH`
 | `⌥⌘↑` / `⌥⌘↓` | Move the focused cell up or down |
 | `⌥⌘K` / `⌥⌘J` | Focus the previous or next cell |
 | `⇧⌘D` | Duplicate the focused cell |
-| `Esc` | Close Settings or the add-cell picker |
+| `Esc` | Close a dialog, search, Settings, or the add-cell picker |
 
 On non-macOS platforms, use `Ctrl` instead of `⌘` and `Alt` instead of `⌥`.
 
