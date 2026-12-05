@@ -1,0 +1,118 @@
+# Tau — local mathematical workspace (MVP)
+
+Tau is a Tauri + React desktop prototype for `.tau` notebooks containing Markdown, LaTeX, SageMath, Python, and Lean 4 cells. Cells are stacked and edited in one main pane. SageMath, Python, and Lean execute as local subprocesses; no hosted service or API is used.
+
+**New to Tau? Read the [User Guide](USER_GUIDE.md)** for a full walkthrough of the workspace, settings, shortcuts, runtimes, and troubleshooting.
+
+## Requirements (macOS Apple Silicon)
+
+- Node.js 20+ and npm
+- Rust toolchain (`rustup`)
+- Xcode Command Line Tools
+- Tauri v2 macOS prerequisites: https://tauri.app/start/prerequisites/
+- SageMath (`sage` on PATH, or configure its full path in Settings)
+- Python 3 (`python3` on PATH, or configure its full path in Settings)
+- Lean 4 (`lean` on PATH, or configure its full path in Settings)
+- A LaTeX distribution providing `pdflatex` (optional)
+
+## Quick start
+
+```bash
+cd tau
+npm install
+npm run tauri dev
+```
+
+Build a macOS app bundle:
+
+```bash
+npm run tauri build
+```
+
+The `.app` / installer output is placed under `src-tauri/target/release/bundle/`. Launch the built app with:
+
+```bash
+open src-tauri/target/release/bundle/macos/Tau.app
+```
+
+For browser-only UI development, use `npm run dev` and visit <http://127.0.0.1:1420>. Native dialogs and local execution are unavailable in that mode.
+
+Useful checks:
+
+```bash
+npm run typecheck   # TypeScript only
+npm run check       # TypeScript + cargo check
+npm run test:rust   # Rust unit tests (timeouts, command execution)
+```
+
+## Using Tau
+
+- **Notebook layout**: a docked left pane holds the single **Add cell** button, runtime status, and workspace actions. Cells use the full remaining width and are reordered by dragging the grip handle.
+- **Add cell picker**: one button opens a chooser for Text, Markdown, LaTeX, SageMath, Python, or Lean 4.
+- **Compact cells**: source and output controls live in the cell header. Hiding the source merges the cell directly into its preview, and hiding output leaves a small `OUTPUT` chip in the header.
+- **Cell options**: the `…` menu can duplicate a cell, copy its source or output, clear output, or delete it.
+- **Light/dark mode**: switch from the left pane; the choice is remembered on this device.
+- **Open / Save** use native macOS file dialogs. Documents are written as UTF-8 JSON with the `.tau` extension.
+- **Runtime settings** (executable paths, Lean project directory, timeout) are remembered on this device via local storage.
+- **Keyboard shortcuts**: `⌘S` save, `⌘O` open, `⌘↵` run or compile the focused cell.
+- **Timeouts**: every SageMath, Python, Lean, and LaTeX subprocess is stopped after the configured timeout (120 seconds by default) so a runaway cell cannot hang the app.
+- **LaTeX**: the live preview renders basic inline and display math. Each LaTeX cell can be compiled individually, or use `Compile PDF` in the notebook header to compile all LaTeX cells into one PDF with an **Open PDF** action.
+- **Markdown**: the preview renders headings, paragraphs, lists, blockquotes, fenced code, emphasis, inline code, and inline math. Raw HTML is never injected.
+- **Outputs**: each executable cell has its own output panel with a copy button.
+
+## Lean + Mathlib
+
+For proofs importing Mathlib, create or use a Lake project with Mathlib already installed, then open Tau Settings and set **Lean project directory** to that project. Tau executes `lake env lean <temporary-file>` from that directory. For a standalone Lean installation, leave the project directory blank.
+
+Tau checks for Mathlib at `<project>/.lake/packages/mathlib` in **Settings**. It is intentionally not shown in the main runtime list for now. The built-in Lean cell uses core Lean so it runs without Mathlib; add `import Mathlib` only after configuring a Mathlib project. If Mathlib is missing:
+
+```bash
+lake new my-mathlib-project math
+cd my-mathlib-project
+lake update
+lake exe cache get
+lake build
+```
+
+Then set the project directory in Settings and wait for the runtime check to refresh. Without a project directory, `import Mathlib` fails because Mathlib is not available globally.
+
+## SageMath
+
+The default executable is `sage`. If installed with MacPorts or Homebrew and not on the app's PATH, set the full executable path in Settings (for example `/opt/local/bin/sage` or `/opt/homebrew/bin/sage`).
+
+## Python
+
+Python cells use the default executable `python3`. If your Python installation is not on the app's PATH, set the full executable path in Settings (for example `/opt/homebrew/bin/python3`). Each run is a fresh process, so variables are not shared between cells.
+
+## `.tau` document format
+
+A `.tau` file is UTF-8 JSON:
+
+```json
+{
+  "format": "tau",
+  "version": 1,
+  "title": "My research notes",
+  "cells": [
+    {"id": "c1", "kind": "markdown", "source": "# Notes"},
+    {"id": "c2", "kind": "latex", "source": "\\[x^2+y^2=z^2\\]"},
+    {"id": "c3", "kind": "sage", "source": "print(2+2)"},
+    {"id": "c4", "kind": "python", "source": "print(sum(range(10)))"},
+    {"id": "c5", "kind": "lean", "source": "example : 2 + 2 = 4 := by norm_num"}
+  ]
+}
+```
+
+When opening a file, Tau repairs recoverable issues (missing titles/ids, unknown cell kinds) and rejects files that are not Tau documents. Transient run status is not written back on save.
+
+## Current MVP limitations
+
+- This is an initial prototype, not a production-safe code sandbox. SageMath, Python, and Lean cells execute with the current user's OS permissions. Only run code you trust.
+- Execution has a timeout but no manual cancellation button or streaming output.
+- LaTeX export compiles only LaTeX cells; Markdown and code cells are not yet incorporated into the PDF.
+- The live preview supports a deliberately small LaTeX/Markdown subset. It is not a full renderer.
+- SageMath, Python, and Lean cells run independently; there is no shared kernel, multi-cell execution, or variable persistence between cells.
+
+## Security note
+
+This app is intentionally local-first, but local execution is not the same as sandboxing. Treat executable cells like terminal commands. Do not open and run untrusted `.tau` documents.

@@ -1,0 +1,229 @@
+import type { Cell, CellKind, RuntimeSettings, TauDocument } from '../types';
+
+export const CELL_KINDS: readonly CellKind[] = [
+  'text',
+  'markdown',
+  'latex',
+  'sage',
+  'python',
+  'lean',
+];
+
+export const CELL_LABELS: Record<CellKind, string> = {
+  text: 'Text',
+  markdown: 'Markdown',
+  latex: 'LaTeX',
+  sage: 'SageMath',
+  python: 'Python',
+  lean: 'Lean 4',
+};
+
+const CELL_EDITOR_LABELS: Record<CellKind, string> = {
+  text: 'Plain text',
+  markdown: 'Markdown',
+  latex: 'LaTeX',
+  sage: 'SageMath · Python',
+  python: 'Python 3',
+  lean: 'Lean 4',
+};
+
+const DEFAULT_SOURCES: Record<CellKind, string> = {
+  text: 'Plain notes. Markdown and math are not rendered in a text cell.',
+  markdown: '## Section\n\nWrite your notes here. Inline math such as $e^{i\\pi} + 1 = 0$ renders in the preview.',
+  latex: '\\[ a^2 + b^2 = c^2 \\]',
+  sage: 'print(2 + 2)',
+  python: 'from fractions import Fraction\n\nprint(Fraction(1, 2) + Fraction(1, 3))',
+  lean: 'example (n : ℕ) : n + 0 = n := by\n  simp',
+};
+
+export const DEFAULT_SETTINGS: RuntimeSettings = {
+  sagePath: 'sage',
+  pythonPath: 'python3',
+  leanPath: 'lean',
+  latexPath: 'pdflatex',
+  leanProject: '',
+  timeoutSecs: 120,
+};
+
+const SETTINGS_KEY = 'tau.runtime-settings.v1';
+const MAX_TIMEOUT_SECS = 3_600;
+
+let idCounter = 0;
+
+export function uid(): string {
+  idCounter += 1;
+  return `c${Date.now().toString(36)}${idCounter.toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+}
+
+export function isCellKind(value: unknown): value is CellKind {
+  return typeof value === 'string' && (CELL_KINDS as readonly string[]).includes(value);
+}
+
+export function cellEditorLabel(kind: CellKind): string {
+  return CELL_EDITOR_LABELS[kind];
+}
+
+export function createCell(kind: CellKind): Cell {
+  return { id: uid(), kind, source: DEFAULT_SOURCES[kind] };
+}
+
+export const INITIAL_DOCUMENT: TauDocument = {
+  format: 'tau',
+  version: 1,
+  title: 'Untitled mathematical research',
+  cells: [
+    {
+      id: 'c1',
+      kind: 'markdown',
+      source:
+        '# A mathematical workspace\n\nA single document for mathematical exposition, computation, and formal verification. Each cell runs locally on your machine.',
+    },
+    {
+      id: 'c2',
+      kind: 'latex',
+      source:
+        'Let $M$ be a matroid on ground set $E$. Its rank function satisfies\n\n\\[ r(A) \\leq |A|, \\qquad A \\subseteq E. \\]',
+    },
+    {
+      id: 'c3',
+      kind: 'sage',
+      source:
+        'M = matroids.Uniform(2, 4)\nprint("Matroid:", M)\nprint("Bases:", M.bases())\nprint("Rank:", M.rank())',
+    },
+    {
+      id: 'c4',
+      kind: 'python',
+      source:
+        'from fractions import Fraction\n\nvalues = [Fraction(1, k) for k in range(1, 5)]\nprint("Sum:", sum(values))',
+    },
+    {
+      id: 'c5',
+      kind: 'lean',
+      source: 'example (n : ℕ) : n + 0 = n := by\n  simp',
+    },
+  ],
+};
+
+function normalizeTimeout(value: unknown): number {
+  if (typeof value !== 'number' || !Number.isFinite(value)) {
+    return DEFAULT_SETTINGS.timeoutSecs;
+  }
+  return Math.min(MAX_TIMEOUT_SECS, Math.max(1, Math.round(value)));
+}
+
+/** Parse a `.tau` file, repairing recoverable problems and rejecting foreign files. */
+export function parseDocument(text: string): TauDocument {
+  let raw: unknown;
+  try {
+    raw = JSON.parse(text);
+  } catch {
+    throw new Error('File is not valid JSON.');
+  }
+
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    throw new Error('File is not a Tau document.');
+  }
+
+  const record = raw as Record<string, unknown>;
+  if (record.format !== 'tau') {
+    throw new Error('File is not a Tau document.');
+  }
+  if (record.version !== undefined && record.version !== 1) {
+    throw new Error(`Unsupported Tau version: ${String(record.version)}.`);
+  }
+
+  const rawCells = Array.isArray(record.cells) ? record.cells : [];
+  const seen = new Set<string>();
+  const cells: Cell[] = rawCells.map((value) => {
+    const cell = (value && typeof value === 'object' ? value : {}) as Record<string, unknown>;
+    let id = typeof cell.id === 'string' && cell.id.trim() ? cell.id.trim() : uid();
+    while (seen.has(id)) id = uid();
+    seen.add(id);
+
+    return {
+      id,
+      kind: isCellKind(cell.kind) ? cell.kind : 'markdown',
+      source: typeof cell.source === 'string' ? cell.source : '',
+      ...(typeof cell.output === 'string' ? { output: cell.output } : {}),
+    };
+  });
+
+  if (cells.length === 0) {
+    cells.push(createCell('markdown'));
+  }
+
+  return {
+    format: 'tau',
+    version: 1,
+    title:
+      typeof record.title === 'string' && record.title.trim()
+        ? record.title
+        : 'Untitled mathematical research',
+    cells,
+  };
+}
+
+/** Drop transient execution state before writing a document to disk. */
+export function serializeDocument(doc: TauDocument): TauDocument {
+  return {
+    ...doc,
+    cells: doc.cells.map((cell) => {
+      const { status: _status, ...persisted } = cell;
+      return persisted;
+    }),
+  };
+}
+
+export function documentFilename(title: string, extension: string): string {
+  const base = title
+    .trim()
+    .replace(/[^a-z0-9-_]+/gi, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 80);
+  return `${base || 'untitled'}.${extension}`;
+}
+
+/** Add the expected extension when a save dialog returns a bare filename. */
+export function ensureExtension(path: string, extension: string): string {
+  const filename = path.split(/[\\/]/).pop() ?? '';
+  if (!filename || filename.includes('.')) return path;
+  return `${path}.${extension}`;
+}
+
+export function loadSettings(): RuntimeSettings {
+  try {
+    const stored = localStorage.getItem(SETTINGS_KEY);
+    if (!stored) return { ...DEFAULT_SETTINGS };
+    const parsed = JSON.parse(stored) as Partial<RuntimeSettings>;
+    return {
+      sagePath:
+        typeof parsed.sagePath === 'string' && parsed.sagePath.trim()
+          ? parsed.sagePath
+          : DEFAULT_SETTINGS.sagePath,
+      pythonPath:
+        typeof parsed.pythonPath === 'string' && parsed.pythonPath.trim()
+          ? parsed.pythonPath
+          : DEFAULT_SETTINGS.pythonPath,
+      leanPath:
+        typeof parsed.leanPath === 'string' && parsed.leanPath.trim()
+          ? parsed.leanPath
+          : DEFAULT_SETTINGS.leanPath,
+      latexPath:
+        typeof parsed.latexPath === 'string' && parsed.latexPath.trim()
+          ? parsed.latexPath
+          : DEFAULT_SETTINGS.latexPath,
+      leanProject: typeof parsed.leanProject === 'string' ? parsed.leanProject : '',
+      timeoutSecs: normalizeTimeout(parsed.timeoutSecs),
+    };
+  } catch {
+    return { ...DEFAULT_SETTINGS };
+  }
+}
+
+export function saveSettings(settings: RuntimeSettings): void {
+  try {
+    localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
+  } catch {
+    // Settings are a convenience; ignore storage failures (private mode, quotas).
+  }
+}

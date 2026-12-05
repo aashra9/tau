@@ -1,0 +1,477 @@
+# Tau User Guide
+
+Tau is a local-first mathematical workspace. A `.tau` document is a notebook of stacked cells — Markdown, LaTeX, SageMath, Python, and Lean 4 — and executable cells run as local processes on your machine.
+
+This guide covers installation, running the app, using the workspace, configuring runtimes, and troubleshooting.
+
+---
+
+## 1. Requirements
+
+Tau is currently developed and tested on macOS (Apple Silicon).
+
+Install these first:
+
+- **Node.js 20+** and npm
+- **Rust** via `rustup`
+- **Xcode Command Line Tools**
+- **Tauri v2 prerequisites**: <https://tauri.app/start/prerequisites/>
+
+Optional runtimes, depending on which cell types you use:
+
+- **SageMath** — provides the `sage` command
+- **Python 3** — provides the `python3` command
+- **Lean 4** — provides the `lean` command; use a Lake project for Mathlib
+- **LaTeX** — provides `pdflatex` (MacTeX installs it at `/Library/TeX/texbin/pdflatex`)
+
+Check your tools:
+
+```bash
+node --version
+npm --version
+cargo --version
+which sage
+which python3
+which lean
+which pdflatex
+```
+
+Missing optional runtimes are fine. Tau still works for Text, Markdown, and LaTeX preview; the runtime rows in the left pane simply show them as missing.
+
+---
+
+## 2. Run the app
+
+### Development mode
+
+From the repository root:
+
+```bash
+npm install
+npm run tauri dev
+```
+
+This starts Vite, compiles the Rust backend, and opens the Tau desktop window.
+
+The first Rust build can take several minutes. Later launches are much faster.
+
+### Production build
+
+```bash
+npm run tauri build
+```
+
+The macOS app and installer are written under:
+
+```text
+src-tauri/target/release/bundle/
+```
+
+A typical macOS output looks like:
+
+```text
+src-tauri/target/release/bundle/macos/Tau.app
+src-tauri/target/release/bundle/dmg/Tau_0.1.0_aarch64.dmg
+```
+
+Open the built app with:
+
+```bash
+open src-tauri/target/release/bundle/macos/Tau.app
+```
+
+### Browser-only frontend development
+
+For UI work that does not need native dialogs or local execution:
+
+```bash
+npm run dev
+```
+
+Open <http://127.0.0.1:1420>. Native Open/Save falls back to a file picker/download in this mode, and Sage/Python/Lean/LaTeX commands are unavailable.
+
+### Checks and tests
+
+```bash
+npm run typecheck   # TypeScript
+npm run check       # TypeScript + cargo check
+npm run test:rust   # Rust unit tests
+npm run build       # frontend production build
+```
+
+---
+
+## 3. First launch
+
+1. Start Tau with `npm run tauri dev`.
+2. Open **Settings** using the gear button in the top-right corner.
+3. Set the executable paths for the runtimes you use. For Mathlib, also set the **Lean project directory**.
+4. Close Settings. The runtime rows in the left pane update automatically.
+5. Edit any cell, then use its **Run** button for SageMath/Python/Lean or **Compile** for LaTeX.
+6. Save with **Save** or `⌘S`.
+
+Runtime settings are remembered on this device.
+
+---
+
+## 4. Workspace overview
+
+Tau uses a docked left pane and one broad notebook column:
+
+- **Left pane** — the Tau brand, a single **Add cell** button, runtime status, and workspace options (light/dark mode and Settings). It stays fixed to the left edge while the notebook scrolls.
+- **Top bar** — editable document title, cell count, save state, and document actions (Save, Open, Export `.tex`, Compile PDF, Open PDF).
+- **Cells** — every cell is stacked vertically and uses the full notebook width. Each cell has a compact header, editor, preview, and output.
+
+The cells in this build are **Text**, **Markdown**, **LaTeX**, **SageMath**, **Python**, and **Lean 4**.
+
+### Notebook cells
+
+Every cell is always visible and editable in the single main pane. Cells are shown in document order with a number (`#1`, `#2`, …). There is no separate outline or active-cell selection.
+
+- **Run** appears on SageMath, Python, and Lean 4 cells.
+- **Compile** appears on LaTeX cells and compiles just that cell.
+- Use the **eye** button in a cell header to hide or show its source. When the source is hidden, the header and the preview are merged so the preview uses the freed space.
+- Click the **OUTPUT** chip in the header to collapse or expand that cell's output. When collapsed, only the chip remains instead of a full output header.
+- Drag the **grip handle** at the left of a cell header to move the cell above or below another cell. There are no separate move buttons.
+- Open the **…** menu for Duplicate, Copy source, Copy output, Clear output, and Delete.
+- `⌘↵` while editing a cell runs or compiles that cell.
+
+The **light/dark** toggle is in the left pane. Your choice is remembered on this device.
+
+### Inserting cells
+
+Click **Add cell** in the left pane, then choose a type:
+
+| Option | Purpose |
+| --- | --- |
+| **Text** | Plain notes with no rendering |
+| **Markdown** | Notes, exposition, headings, lists, and math |
+| **LaTeX** | Mathematical prose and display math |
+| **SageMath** | Computation |
+| **Python** | General-purpose computation |
+| **Lean 4** | Formal proofs |
+
+### Saving and opening
+
+- **Open** (`⌘O`) uses a native file picker for `.tau` and `.json` files.
+- **Save** (`⌘S`) opens a native save dialog. The title becomes the suggested filename.
+- The notebook header shows **Local document**, **Unsaved changes**, or the saved filename.
+- Closing with unsaved changes triggers a warning where the platform supports it.
+
+---
+
+## 5. Working with cells
+
+### Markdown cells
+
+The preview supports a deliberately small, safe subset:
+
+- Headings (`#`, `##`, …)
+- Paragraphs
+- Bullet and numbered lists
+- Blockquotes
+- Fenced code blocks
+- `**bold**`, `*italic*`, `__bold__`, `_italic_`
+- Inline code with backticks
+- Inline math with `$...$` or `\(...\)`
+- Display math with `$$...$$` or `\[...\]`
+
+Raw HTML is escaped, never executed. Links are not rendered as clickable links in the MVP.
+
+### LaTeX cells
+
+LaTeX cells are for mathematical text and display math:
+
+```latex
+Let $M$ be a matroid on ground set $E$. Its rank function satisfies
+
+\[ r(A) \leq |A|, \qquad A \subseteq E. \]
+```
+
+The live preview renders inline and display math with KaTeX. It is not a full LaTeX compiler; ordinary text is shown as text.
+
+Available actions:
+
+- **Compile** (on a LaTeX cell) — compiles that cell into a PDF in the system temporary directory.
+- **Export .tex** (notebook header) — saves all LaTeX cells as one `.tex` file.
+- **Compile PDF** (notebook header) — compiles all LaTeX cells into one PDF.
+- **Open PDF** — appears after a successful compile and opens the generated PDF.
+
+Markdown and code cells are not included in the PDF yet.
+
+### SageMath cells
+
+Write normal Sage/Python source:
+
+```python
+M = matroids.Uniform(2, 4)
+print("Matroid:", M)
+print("Bases:", M.bases())
+print("Rank:", M.rank())
+```
+
+Click **Run** or press `⌘↵` while editing the cell. Tau runs `sage -c "<code>"` and shows stdout/stderr in the cell's output panel. Sage starts a fresh process for each run, so variables do not persist between runs or between cells.
+
+### Python cells
+
+Python cells run with the configured `python3` executable:
+
+```python
+from fractions import Fraction
+
+values = [Fraction(1, k) for k in range(1, 5)]
+print("Sum:", sum(values))
+```
+
+Click **Run** or press `⌘↵`. Tau runs `python3 -c "<code>"` and shows stdout/stderr in the cell's output panel. Each run is a fresh process; no variables are shared between cells.
+
+### Lean 4 cells
+
+Write a Lean file body. The built-in cell uses core Lean so it runs without Mathlib:
+
+```lean
+example (n : ℕ) : n + 0 = n := by
+  simp
+```
+
+Click **Run** or press `⌘↵` while editing the cell. Tau writes the source to a temporary `.lean` file and runs it.
+
+- With **Lean project directory** set to a Lake project, Tau runs `lake env lean <file>` from that directory.
+- Without a project directory, Tau runs `lean <file>` directly.
+- Mathlib imports require a project where Mathlib is already installed.
+- Lean processes are independent; there is no shared proof state between cells.
+
+### Setting up Mathlib
+
+If `import Mathlib` fails or Mathlib is not detected in **Settings**:
+
+```bash
+# Create a new Lake project with the Mathlib template
+lake new my-mathlib-project math
+cd my-mathlib-project
+
+# Download dependencies, then fetch prebuilt Mathlib oleans
+lake update
+lake exe cache get
+```
+
+Then in Tau **Settings**, set **Lean project directory** to the full path of `my-mathlib-project`. The **Mathlib project** status should become detected after the automatic runtime check.
+
+If you already have a Lake project, run `lake update` and `lake exe cache get` inside it and confirm it builds:
+
+```bash
+cd /path/to/your/project
+lake build
+```
+
+### Output panel
+
+Each executable cell has its own output card showing stdout and stderr, the run state, and a copy button. Outputs are stored with the document when you save. If a run times out, the output explains that the process was stopped.
+
+---
+
+## 6. Settings
+
+Open Settings from **Runtime settings** in the left pane.
+
+| Setting | Meaning | Examples |
+| --- | --- | --- |
+| **SageMath executable** | `sage` command or full path | `sage`, `/opt/homebrew/bin/sage`, `/opt/local/bin/sage` |
+| **Python executable** | `python3` command or full path | `python3`, `/opt/homebrew/bin/python3` |
+| **Lean executable** | `lean` command or full path | `lean`, `/Users/you/.elan/bin/lean` |
+| **Lean project directory** | Optional Lake project directory | `/Users/you/mathlib-project` |
+| **LaTeX engine** | `pdflatex` command or full path | `pdflatex`, `/Library/TeX/texbin/pdflatex` |
+| **Execution timeout** | Seconds before a subprocess is stopped | `120` default, `3600` maximum |
+
+Tau probes each executable with `--version` and shows **Detected** or **Not detected**. It also checks the configured Lean project for Mathlib at `<project>/.lake/packages/mathlib` and shows a **Mathlib project** status.
+
+**Reset defaults** restores the built-in paths and timeout.
+
+Because Tau is launched as a desktop app, it may not inherit your shell's `PATH`. If a runtime works in Terminal but not in Tau, paste its full path into Settings.
+
+---
+
+## 7. Keyboard shortcuts
+
+| Shortcut | Action |
+| --- | --- |
+| `⌘S` | Save document |
+| `⌘O` | Open document |
+| `⌘↵` | Run the focused SageMath/Python/Lean cell, or compile the focused LaTeX cell |
+| `Esc` | Close Settings |
+
+On non-macOS platforms, use `Ctrl` instead of `⌘`.
+
+---
+
+## 8. The `.tau` file format
+
+A `.tau` file is UTF-8 JSON:
+
+```json
+{
+  "format": "tau",
+  "version": 1,
+  "title": "My research notes",
+  "cells": [
+    {
+      "id": "c1",
+      "kind": "markdown",
+      "source": "# Notes\n\nSome exposition."
+    },
+    {
+      "id": "c2",
+      "kind": "latex",
+      "source": "\\[x^2+y^2=z^2\\]"
+    },
+    {
+      "id": "c3",
+      "kind": "sage",
+      "source": "print(2+2)"
+    },
+    {
+      "id": "c4",
+      "kind": "python",
+      "source": "print(sum(range(10)))"
+    },
+    {
+      "id": "c5",
+      "kind": "lean",
+      "source": "example : 2 + 2 = 4 := by norm_num"
+    }
+  ]
+}
+```
+
+Cell kinds are `markdown`, `latex`, `sage`, `python`, and `lean`.
+
+When opening a file, Tau:
+
+- rejects non-JSON files and files whose `format` is not `"tau"`;
+- rejects unsupported versions;
+- repairs missing titles and missing/duplicate cell IDs;
+- treats unknown cell kinds as Markdown;
+- ensures the document has at least one cell.
+
+Transient run status is not saved. Last outputs are retained in the saved document.
+
+You can hand-edit `.tau` files with any text editor as long as the JSON remains valid.
+
+---
+
+## 9. Suggested workflow
+
+1. Start with a Markdown cell for the problem statement.
+2. Add a LaTeX cell for definitions and display math.
+3. Add a SageMath cell to experiment and compute examples.
+4. Add a Python cell for general-purpose computation.
+5. Add a Lean cell for the formal statement or proof.
+6. Drag the grip handle to reorder cells as the argument develops.
+7. Save the document as `.tau`.
+8. Compile individual LaTeX cells or the whole LaTeX document to PDF.
+
+---
+
+## 10. Troubleshooting
+
+### A runtime says “Not detected”
+
+1. Confirm it works in Terminal:
+   ```bash
+   sage --version
+   python3 --version
+   lean --version
+   pdflatex --version
+   ```
+2. Find the full path:
+   ```bash
+   which sage
+   which python3
+   which lean
+   which pdflatex
+   ```
+3. Paste that path into Settings.
+4. Close and reopen Settings, or wait for the automatic re-check.
+
+Common macOS paths:
+
+- Homebrew SageMath: `/opt/homebrew/bin/sage`
+- MacPorts SageMath: `/opt/local/bin/sage`
+- Homebrew Python: `/opt/homebrew/bin/python3`
+- elan Lean: `/Users/<you>/.elan/bin/lean`
+- MacTeX: `/Library/TeX/texbin/pdflatex`
+
+### Lean cannot find Mathlib / Mathlib is not detected
+
+Tau does not install Mathlib for you. It uses the Lake project configured in **Settings → Lean project directory**.
+
+1. Create or enter a Lake project that depends on Mathlib:
+   ```bash
+   lake new my-mathlib-project math
+   cd my-mathlib-project
+   lake update
+   lake exe cache get
+   ```
+2. Confirm Mathlib is present:
+   ```bash
+   ls .lake/packages/mathlib/Mathlib.lean
+   ```
+3. Confirm the project works outside Tau:
+   ```bash
+   cd /path/to/project
+   printf 'import Mathlib\n#check Nat.add_comm\n' > Test.lean
+   lake env lean Test.lean
+   ```
+4. Set **Lean project directory** in Tau Settings to the project root, for example `/Users/you/my-mathlib-project`.
+5. Wait for the runtime re-check. The **Mathlib project** status in Settings should become detected.
+
+Other things to check:
+
+- The directory must contain `lakefile.lean` or `lakefile.toml`.
+- Run `lake update` after changing dependencies; `.lake/packages/mathlib` should exist.
+- If `lake` itself is not on Tau's PATH, launch Tau from a terminal or make sure your Lean/elan installation is available to the app.
+- Mathlib-heavy files can take longer than the default timeout. Increase **Execution timeout** in Settings.
+
+### A cell was stopped after the timeout
+
+The process exceeded the configured timeout and was terminated. Increase **Execution timeout** for slow computations or proofs, or optimize the cell.
+
+### PDF compilation fails
+
+- Confirm `pdflatex --version` works.
+- Set the full path to the engine in Settings if needed.
+- Fix LaTeX errors shown in the output panel.
+- Only LaTeX cells are included in the PDF.
+
+### The app builds but the window is blank
+
+- Run `npm run build` and check for TypeScript errors.
+- Run `npm run tauri dev` from a terminal so you can see Vite/Rust output.
+- Ensure `npm install` completed successfully.
+
+### “File is not a Tau document”
+
+The file's JSON must contain `"format": "tau"`. A plain `.json` file is not automatically a Tau document.
+
+---
+
+## 11. Security
+
+Tau executes SageMath, Python, and Lean with your current OS user permissions. It is **not** a sandbox.
+
+- Treat executable cells like terminal commands.
+- Only open and run `.tau` documents you trust.
+- Do not run untrusted Sage, Python, or Lean source.
+- Review a document before pressing **Run**.
+- Be especially careful with Lean project directories, since `lake env` runs commands from that project.
+
+---
+
+## 12. Current limitations
+
+- No manual cancellation button or streaming output; execution is controlled by the timeout.
+- LaTeX export only includes LaTeX cells.
+- The Markdown/LaTeX preview is a small subset, not a full renderer.
+- Each executable cell runs in a fresh process; no shared kernel or variables.
+- No multi-cell execution: each cell's **Run** button executes only that cell.
+- Settings are per-device, not stored in the document.

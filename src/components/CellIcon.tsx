@@ -1,0 +1,11 @@
+import { AlignLeft, BookOpen, CheckCircle2, Code2, Sigma, Terminal } from 'lucide-react';
+import type { CellKind } from '../types';
+
+export function CellIcon({ kind, size = 15 }: { kind: CellKind; size?: number }) {
+  if (kind === 'text') return <AlignLeft size={size} />;
+  if (kind === 'latex') return <Sigma size={size} />;
+  if (kind === 'sage') return <Terminal size={size} />;
+  if (kind === 'python') return <Code2 size={size} />;
+  if (kind === 'lean') return <CheckCircle2 size={size} />;
+  return <BookOpen size={size} />;
+}
