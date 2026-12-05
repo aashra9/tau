@@ -1,4 +1,5 @@
 import { parseDocument } from './document';
+import { STORAGE_KEYS } from './storageKeys';
 import type { TauDocument } from '../types';
 
 export interface Draft {
@@ -7,12 +8,10 @@ export interface Draft {
   savedAt: number;
 }
 
-const DRAFT_KEY = 'tau.draft.v1';
-
 /** Recover the autosaved draft, if one exists and is still readable. */
 export function loadDraft(): Draft | null {
   try {
-    const stored = localStorage.getItem(DRAFT_KEY);
+    const stored = localStorage.getItem(STORAGE_KEYS.draft);
     if (!stored) return null;
     const raw = JSON.parse(stored) as { doc?: unknown; filePath?: unknown; savedAt?: unknown };
     if (!raw.doc) return null;
@@ -28,7 +27,7 @@ export function loadDraft(): Draft | null {
 
 export function saveDraft(draft: Draft): void {
   try {
-    localStorage.setItem(DRAFT_KEY, JSON.stringify(draft));
+    localStorage.setItem(STORAGE_KEYS.draft, JSON.stringify(draft));
   } catch {
     // Draft recovery is best effort; large documents can exceed the quota.
   }
@@ -36,7 +35,7 @@ export function saveDraft(draft: Draft): void {
 
 export function clearDraft(): void {
   try {
-    localStorage.removeItem(DRAFT_KEY);
+    localStorage.removeItem(STORAGE_KEYS.draft);
   } catch {
     // Ignore storage failures.
   }

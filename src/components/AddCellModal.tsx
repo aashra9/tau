@@ -3,6 +3,7 @@ import { Search, X } from 'lucide-react';
 import type { CellKind } from '../types';
 import { CELL_LABELS } from '../lib/document';
 import { loadPreference, savePreference } from '../lib/preferences';
+import { STORAGE_KEYS } from '../lib/storageKeys';
 import { useModalFocus } from '../lib/modalFocus';
 import { CellIcon } from './CellIcon';
 
@@ -11,7 +12,7 @@ interface AddCellModalProps {
   onClose: () => void;
 }
 
-const LAST_KIND_KEY = 'tau.last-cell-kind';
+const LAST_KIND_KEY = STORAGE_KEYS.lastCellKind;
 
 const OPTIONS: ReadonlyArray<{ kind: CellKind; description: string; keywords: string }> = [
   { kind: 'text', description: 'Plain notes without rendering', keywords: 'plain note' },
@@ -24,9 +25,11 @@ const OPTIONS: ReadonlyArray<{ kind: CellKind; description: string; keywords: st
 
 export function AddCellModal({ onPick, onClose }: AddCellModalProps) {
   const [query, setQuery] = useState('');
+  const [lastKind] = useState<CellKind | null>(() =>
+    loadPreference<CellKind | null>(LAST_KIND_KEY, null),
+  );
   const [active, setActive] = useState(() => {
-    const last = loadPreference<CellKind | null>(LAST_KIND_KEY, null);
-    const index = OPTIONS.findIndex((option) => option.kind === last);
+    const index = OPTIONS.findIndex((option) => option.kind === lastKind);
     return index >= 0 ? index : 0;
   });
   const dialogRef = useRef<HTMLDivElement>(null);
@@ -132,12 +135,18 @@ export function AddCellModal({ onPick, onClose }: AddCellModalProps) {
                 <CellIcon kind={kind} size={15} />
               </span>
               <span className="cell-picker-text">
-                <b>{CELL_LABELS[kind]}</b>
+                <b>
+                  {CELL_LABELS[kind]}
+                  {kind === lastKind && <span className="last-used">last used</span>}
+                </b>
                 <small>{description}</small>
               </span>
             </button>
           ))}
         </div>
+        <p className="picker-hint">
+          <kbd>↑↓</kbd> choose · <kbd>↵</kbd> add · <kbd>esc</kbd> close
+        </p>
       </div>
     </div>
   );

@@ -1,6 +1,8 @@
+import { STORAGE_KEYS } from './storageKeys';
+
 export type Theme = 'dark' | 'light';
 
-const THEME_KEY = 'tau.theme';
+const THEME_KEY = STORAGE_KEYS.theme;
 
 /** Read the saved theme, falling back to the operating system preference. */
 export function loadTheme(): Theme {

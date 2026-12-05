@@ -96,6 +96,7 @@ Open <http://127.0.0.1:1420>. Native Open/Save falls back to a file picker/downl
 npm run typecheck   # TypeScript
 npm run check       # TypeScript + cargo check
 npm run test:rust   # Rust unit tests
+npm run test:lib    # Pure TypeScript helpers (Node 22.6+)
 npm run build       # frontend production build
 ```
 
@@ -104,10 +105,10 @@ npm run build       # frontend production build
 ## 3. First launch
 
 1. Start Tau with `npm run tauri dev`.
-2. Open **Settings** using the gear button in the top-right corner.
+2. Open **Settings** from the left pane (or click any runtime row).
 3. Set the executable paths for the runtimes you use. For Mathlib, also set the **Lean project directory** with the folder button or by typing the path. The line below the field shows whether Tau is in **Core Lean mode** or using a **Lake project**, and whether Mathlib was detected.
 4. Close Settings. The runtime rows in the left pane update automatically.
-5. Edit any cell, then use its **Run** button for SageMath/Python/Lean or **Compile** for LaTeX.
+5. Start from the **Start with** panel (proof sketch, calculation, script, notes), load the **Example notebook**, or type in the first cell. Then use **Run** for SageMath/Python/Lean or **Compile** for LaTeX.
 6. Save with **Save** or `⌘S`.
 
 Runtime settings are remembered on this device.
@@ -121,6 +122,8 @@ Tau uses a docked left pane and one broad notebook column:
 - **Left pane** — the Tau brand, **Add cell**, runtime status (each row opens Settings), a filterable cell outline, view toggles (reading mode, cell spacing), and workspace actions (new document, light/dark mode, Settings). It stays fixed to the left edge while the notebook scrolls, and can be collapsed to an icon rail or resized by dragging its right edge.
 - **Top bar** — editable document title, cell count, save state, and document actions (command palette, find, shortcut sheet, Save, Open, Undo/Redo, Run all/Stop all, Export `.tex`, Compile PDF, Open PDF). On narrow windows the action labels collapse to icons.
 - **Cells** — every cell is stacked vertically and uses the full notebook width. Each cell has a compact header, editor, preview, and output.
+
+When the notebook is empty, a **Start with** panel offers four starter templates (proof sketch, calculation, script, notes) alongside quick actions for opening a file, adding a cell, or opening the command palette. A small first-run hint above the notebook summarizes the core gestures and can be dismissed.
 
 The cells in this build are **Text**, **Markdown**, **LaTeX**, **SageMath**, **Python**, and **Lean 4**.
 
@@ -138,11 +141,12 @@ Every cell is always visible and editable in the single main pane. Cells are sho
 - Drag the **grip handle** at the left of a cell header to move the cell above or below another cell, or press and hold anywhere on the header and drag. The `…` menu also has **Move up** / **Move down**, and the focused grip handle responds to `↑` / `↓`.
 - Click anywhere on a cell header (away from its buttons) to collapse or expand the cell.
 - For Markdown and LaTeX cells, the header layout button switches the editor and preview between **side by side** and **stacked** (editor above preview). The default for new cells is set in Settings → Advanced.
-- Open the **…** menu for Run from here, Run above, Duplicate, Convert to…, Copy source, Copy output, Clear output, and Delete. Deleting or clearing output shows an Undo toast.
+- Open the **…** menu for Run from here, Run above, Duplicate, Convert to…, Copy source, Copy as Markdown, Copy output, Clear output, and Delete. Deleting or clearing output shows an Undo toast.
 - Use the **Undo** and **Redo** buttons (or `⌘Z` / `⇧⌘Z` outside a text editor) for structural changes.
 - `⌘↵` while editing a cell runs or compiles that cell.
-- Lean errors are shown as clickable diagnostics; select one to jump to its line in the source. Raw compiler output stays available under **Raw output**.
-- Output supports ANSI colors, line-wrap toggling, resizing, and copying.
+- The editor indents with `Tab` and outdents with `⇧Tab`; brackets and quotes pair automatically; `Enter` keeps indentation and continues Markdown lists and blockquotes. In Markdown cells, `⌘B` and `⌘I` wrap the selection in bold or italic markers.
+- Lean errors are shown as clickable diagnostics; select one to jump to its line in the source, or use the copy button beside it. The header's issue badge jumps straight to the first diagnostic. Raw compiler output stays available under **Raw output**.
+- Output supports ANSI colors, line-wrap toggling (remembered), resizing, and copying. Long output is shortened to a preview with a **Show all** action, and the expand control reveals the full text.
 
 The **light/dark** toggle is in the left pane. Your choice is remembered on this device.
 
@@ -165,8 +169,9 @@ To insert at a specific position, hover between two cells (or above the first) a
 
 - **Open** (`⌘O`) uses a native file picker for `.tau` and `.json` files.
 - **Save** (`⌘S`) opens a native save dialog. The title becomes the suggested filename.
-- The notebook header shows **Local document**, **Unsaved changes**, or the saved filename.
-- Closing with unsaved changes triggers a warning where the platform supports it.
+- **New document** creates a blank notebook with a single empty cell; the starter panel appears there.
+- The notebook header shows **Local document**, **Unsaved changes**, or the saved filename, with a brief **Saved** confirmation after writing.
+- Closing the window with unsaved changes asks for confirmation (Tauri); in a browser tab the standard unload warning applies.
 
 ---
 
@@ -307,10 +312,13 @@ Because Tau is launched as a desktop app, it may not inherit your shell's `PATH`
 | --- | --- |
 | `⌘K` | Open the command palette |
 | `⌘F` | Find in sources and outputs |
+| `⌘G` / `⇧⌘G` | Next or previous search match |
 | `?` or `⌘/` | Show the shortcut sheet |
 | `⌘S` | Save document |
 | `⌘O` | Open document |
 | `⌘↵` / `⇧↵` | Run the focused SageMath/Python/Lean cell, or compile the focused LaTeX cell |
+| `Tab` / `⇧Tab` | Indent or outdent in the editor |
+| `⌘B` / `⌘I` | Bold or italic in a Markdown cell |
 | `⌘Z` | Undo the last structural change (outside a text editor) |
 | `⇧⌘Z` | Redo |
 | `⌥⌘↑` / `⌥⌘↓` | Move the focused cell up or down |

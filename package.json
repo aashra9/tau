@@ -12,6 +12,7 @@
     "typecheck": "tsc --noEmit",
     "check": "tsc --noEmit && cargo check --manifest-path src-tauri/Cargo.toml",
     "test:rust": "cargo test --manifest-path src-tauri/Cargo.toml",
+    "test:lib": "node --test tests/*.test.mjs",
     "format:rust": "cargo fmt --manifest-path src-tauri/Cargo.toml",
     "tauri": "tauri"
   },

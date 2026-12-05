@@ -41,8 +41,22 @@ import type { Cell, CellKind, CellLayout } from '../types';
 import { CELL_KINDS, CELL_LABELS, cellEditorLabel } from '../lib/document';
 import { parseAnsi } from '../lib/ansi';
 import { diagnosticOffset, parseLeanDiagnostics } from '../lib/lean';
+import { loadPreference, savePreference } from '../lib/preferences';
+import { STORAGE_KEYS } from '../lib/storageKeys';
+import { cellToMarkdown } from '../lib/exportMarkdown';
+import {
+  continueMarkdownList,
+  handleBackspacePair,
+  handleNewline,
+  handlePairKey,
+  indentSelection,
+  wrapInline,
+  type EditorEdit,
+} from '../lib/editorAssist';
 import { CellIcon } from './CellIcon';
 import { LatexPreview, MarkdownPreview } from './Previews';
+
+const OUTPUT_PREVIEW_LINES = 24;
 
 type DropPosition = 'before' | 'after';
 
@@ -55,6 +69,8 @@ interface CellCardProps {
   active: boolean;
   readingMode: boolean;
   collapsed: boolean;
+  canRunFromHere: boolean;
+  canRunAbove: boolean;
   onSourceChange: (id: string, source: string) => void;
   onRun: (cell: Cell) => void;
   onCancel: (cell: Cell) => void;
@@ -74,8 +90,7 @@ interface CellCardProps {
   onDuplicate: (id: string) => void;
   onChangeKind: (id: string, kind: CellKind) => void;
   onClearOutput: (id: string) => void;
-  onCopySource: (text: string) => void;
-  onCopyOutput: (text: string) => void;
+  onCopyText: (text: string, successMessage?: string) => void;
   onFocusCell: (id: string) => void;
   registerEditor: (id: string, node: HTMLTextAreaElement | null) => void;
   registerCard: (id: string, node: HTMLElement | null) => void;
@@ -98,6 +113,8 @@ export function CellCard({
   active,
   readingMode,
   collapsed,
+  canRunFromHere,
+  canRunAbove,
   onSourceChange,
   onRun,
   onCancel,
@@ -117,8 +134,7 @@ export function CellCard({
   onDuplicate,
   onChangeKind,
   onClearOutput,
-  onCopySource,
-  onCopyOutput,
+  onCopyText,
   onFocusCell,
   registerEditor,
   registerCard,
@@ -128,7 +144,9 @@ export function CellCard({
   const [expandOutput, setExpandOutput] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [convertOpen, setConvertOpen] = useState(false);
-  const [wrapOutput, setWrapOutput] = useState(true);
+  const [wrapOutput, setWrapOutput] = useState(() =>
+    loadPreference(STORAGE_KEYS.outputWrap, true),
+  );
   const [dropPosition, setDropPosition] = useState<DropPosition | null>(null);
   const [holding, setHolding] = useState(false);
   const cardRef = useRef<HTMLElement | null>(null);
@@ -170,7 +188,13 @@ export function CellCard({
     );
   const diagnostics =
     cell.kind === 'lean' && cell.output ? parseLeanDiagnostics(cell.output) : [];
-  const outputSpans = cell.output ? parseAnsi(cell.output) : [];
+  const outputLines = cell.output ? cell.output.split('\n') : [];
+  const outputLineCount = outputLines.length;
+  const outputTruncated = !expandOutput && outputLineCount > OUTPUT_PREVIEW_LINES;
+  const visibleOutput = outputTruncated
+    ? outputLines.slice(0, OUTPUT_PREVIEW_LINES).join('\n')
+    : (cell.output ?? '');
+  const outputSpans = visibleOutput ? parseAnsi(visibleOutput) : [];
   const outputClass = `${wrapOutput ? 'wrap' : ''}${expandOutput ? ' expanded' : ''}`.trim();
 
   const setCard = useCallback(
@@ -201,22 +225,96 @@ export function CellCard({
     return () => document.removeEventListener('pointerdown', closeMenu);
   }, [menuOpen]);
 
+  useEffect(() => {
+    savePreference(STORAGE_KEYS.outputWrap, wrapOutput);
+  }, [wrapOutput]);
+
+  const applyEdit = (edit: EditorEdit | null): boolean => {
+    if (!edit) return false;
+    if (edit.value !== cell.source) onSourceChange(cell.id, edit.value);
+    window.requestAnimationFrame(() => {
+      const editor = editorRef.current;
+      if (!editor) return;
+      editor.focus();
+      editor.setSelectionRange(edit.start, edit.end);
+    });
+    return true;
+  };
+
   const handleKeyDown = (event: ReactKeyboardEvent<HTMLTextAreaElement>) => {
     if (event.nativeEvent.isComposing) return;
-    const modEnter = (event.metaKey || event.ctrlKey) && event.key === 'Enter';
+    const mod = event.metaKey || event.ctrlKey;
+    const modEnter = mod && event.key === 'Enter';
     const shiftEnter =
       event.key === 'Enter' &&
       event.shiftKey &&
-      !event.metaKey &&
-      !event.ctrlKey &&
+      !mod &&
       !event.altKey;
-    if (!modEnter && !shiftEnter) return;
-    if (executable) {
+
+    if (modEnter || shiftEnter) {
+      if (executable) {
+        event.preventDefault();
+        onRun(cell);
+      } else if (cell.kind === 'latex') {
+        event.preventDefault();
+        onCompile(cell);
+      }
+      return;
+    }
+
+    const editor = event.currentTarget;
+    const state = {
+      value: cell.source,
+      start: editor.selectionStart,
+      end: editor.selectionEnd,
+    };
+
+    // Tab is captured for indentation, so Escape releases the editor.
+    if (event.key === 'Escape') {
+      editor.blur();
+      return;
+    }
+
+    // Inline emphasis for Markdown prose.
+    if (mod && !event.altKey && (event.key === 'b' || event.key === 'i') && cell.kind === 'markdown') {
       event.preventDefault();
-      onRun(cell);
-    } else if (cell.kind === 'latex') {
+      applyEdit(wrapInline(state, event.key === 'b' ? '**' : '*'));
+      return;
+    }
+
+    if (event.key === 'Tab' && !mod && !event.altKey) {
       event.preventDefault();
-      onCompile(cell);
+      applyEdit(indentSelection(state, event.shiftKey));
+      return;
+    }
+
+    if (event.key === 'Enter' && !mod && !event.altKey && !event.shiftKey) {
+      const edit =
+        cell.kind === 'markdown' || cell.kind === 'text'
+          ? continueMarkdownList(state) ?? handleNewline(state, cell.kind)
+          : handleNewline(state, cell.kind);
+      if (edit) {
+        event.preventDefault();
+        applyEdit(edit);
+      }
+      return;
+    }
+
+    if (event.key === 'Backspace') {
+      const edit = handleBackspacePair(state);
+      if (edit) {
+        event.preventDefault();
+        applyEdit(edit);
+      }
+      return;
+    }
+
+    if (event.key.length === 1 && !mod && !event.altKey) {
+      const edit = handlePairKey(state, event.key);
+      if (edit) {
+        event.preventDefault();
+        applyEdit(edit);
+      }
     }
   };
 
@@ -509,7 +607,19 @@ export function CellCard({
             </span>
           )}
 
-          {configurationError && (
+          {diagnostics.length > 0 && (
+            <button
+              type="button"
+              className="cell-error-action"
+              onClick={() => jumpToDiagnostic(diagnostics[0].line, diagnostics[0].column)}
+              title="Jump to the first diagnostic"
+            >
+              <AlertTriangle size={12} />
+              {diagnostics.length} {diagnostics.length === 1 ? 'issue' : 'issues'}
+            </button>
+          )}
+
+          {configurationError && diagnostics.length === 0 && (
             <button
               type="button"
               className="cell-error-action"
@@ -557,7 +667,7 @@ export function CellCard({
             className="copy-source icon-only hover-action"
             title="Copy cell source"
             aria-label="Copy cell source"
-            onClick={() => onCopySource(cell.source)}
+            onClick={() => onCopyText(cell.source, 'Cell source copied')}
           >
             <ClipboardCopy size={13} />
           </button>
@@ -626,7 +736,7 @@ export function CellCard({
                 <button
                   type="button"
                   role="menuitem"
-                  disabled={busy}
+                  disabled={busy || !canRunFromHere}
                   onClick={menuItem(() => onRunFromHere(cell.id))}
                 >
                   <Play size={13} /> Run from here
@@ -634,7 +744,7 @@ export function CellCard({
                 <button
                   type="button"
                   role="menuitem"
-                  disabled={busy}
+                  disabled={busy || !canRunAbove}
                   onClick={menuItem(() => onRunAbove(cell.id))}
                 >
                   <Play size={13} /> Run above
@@ -701,15 +811,26 @@ export function CellCard({
                 <button
                   type="button"
                   role="menuitem"
-                  onClick={menuItem(() => onCopySource(cell.source))}
+                  onClick={menuItem(() => onCopyText(cell.source, 'Cell source copied'))}
                 >
                   <ClipboardCopy size={13} /> Copy source
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={menuItem(() =>
+                    onCopyText(cellToMarkdown(cell), 'Cell copied as Markdown'),
+                  )}
+                >
+                  <Braces size={13} /> Copy as Markdown
                 </button>
                 {cell.output !== undefined && (
                   <button
                     type="button"
                     role="menuitem"
-                    onClick={menuItem(() => onCopyOutput(cell.output ?? ''))}
+                    onClick={menuItem(() =>
+                      onCopyText(cell.output ?? '', 'Output copied'),
+                    )}
                   >
                     <ClipboardCopy size={13} /> Copy output
                   </button>
@@ -781,7 +902,7 @@ export function CellCard({
                   type="button"
                   title="Copy output"
                   aria-label="Copy output"
-                  onClick={() => onCopyOutput(cell.output ?? '')}
+                  onClick={() => onCopyText(cell.output ?? '', 'Output copied')}
                 >
                   <ClipboardCopy size={12} />
                 </button>
@@ -797,8 +918,8 @@ export function CellCard({
                 </button>
                 <button
                   type="button"
-                  title={expandOutput ? 'Collapse output height' : 'Expand output height'}
-                  aria-label={expandOutput ? 'Collapse output height' : 'Expand output height'}
+                  title={expandOutput ? 'Collapse output' : 'Show full output'}
+                  aria-label={expandOutput ? 'Collapse output' : 'Show full output'}
                   aria-pressed={expandOutput}
                   className={expandOutput ? 'on' : ''}
                   onClick={() => setExpandOutput((value) => !value)}
@@ -810,19 +931,37 @@ export function CellCard({
                 <>
                   <div className="diagnostics">
                     {diagnostics.map((diagnostic, diagnosticIndex) => (
-                      <button
+                      <div
+                        className="diagnostic-row"
                         key={`${diagnostic.line}-${diagnostic.column}-${diagnosticIndex}`}
-                        type="button"
-                        className={`diagnostic ${diagnostic.severity}`}
-                        onClick={() => jumpToDiagnostic(diagnostic.line, diagnostic.column)}
-                        title="Jump to this line"
                       >
-                        <span className="diagnostic-severity">{diagnostic.severity}</span>
-                        <span className="diagnostic-location">
-                          {diagnostic.line}:{diagnostic.column}
-                        </span>
-                        <span className="diagnostic-message">{diagnostic.message}</span>
-                      </button>
+                        <button
+                          type="button"
+                          className={`diagnostic ${diagnostic.severity}`}
+                          onClick={() => jumpToDiagnostic(diagnostic.line, diagnostic.column)}
+                          title="Jump to this line"
+                        >
+                          <span className="diagnostic-severity">{diagnostic.severity}</span>
+                          <span className="diagnostic-location">
+                            {diagnostic.line}:{diagnostic.column}
+                          </span>
+                          <span className="diagnostic-message">{diagnostic.message}</span>
+                        </button>
+                        <button
+                          type="button"
+                          className="diagnostic-copy"
+                          title="Copy diagnostic"
+                          aria-label="Copy diagnostic"
+                          onClick={() =>
+                            onCopyText(
+                              `${diagnostic.severity}: ${diagnostic.line}:${diagnostic.column}: ${diagnostic.message}`,
+                              'Diagnostic copied',
+                            )
+                          }
+                        >
+                          <ClipboardCopy size={11} />
+                        </button>
+                      </div>
                     ))}
                   </div>
                   <details className="raw-output">
@@ -831,19 +970,39 @@ export function CellCard({
                   </details>
                 </>
               ) : cell.output.trim() ? (
-                <pre className={outputClass}>
-                  {outputSpans.map((span, spanIndex) => (
-                    <span
-                      key={spanIndex}
-                      style={{
-                        color: span.color,
-                        fontWeight: span.bold ? 600 : undefined,
-                      }}
+                <>
+                  <pre className={outputClass}>
+                    {outputSpans.map((span, spanIndex) => (
+                      <span
+                        key={spanIndex}
+                        style={{
+                          color: span.color,
+                          fontWeight: span.bold ? 600 : undefined,
+                        }}
+                      >
+                        {span.text}
+                      </span>
+                    ))}
+                  </pre>
+                  {outputTruncated && (
+                    <button
+                      type="button"
+                      className="output-more"
+                      onClick={() => setExpandOutput(true)}
                     >
-                      {span.text}
-                    </span>
-                  ))}
-                </pre>
+                      Show all {outputLineCount} lines <ChevronDown size={12} />
+                    </button>
+                  )}
+                  {expandOutput && outputLineCount > OUTPUT_PREVIEW_LINES && (
+                    <button
+                      type="button"
+                      className="output-more"
+                      onClick={() => setExpandOutput(false)}
+                    >
+                      Show less <ChevronUp size={12} />
+                    </button>
+                  )}
+                </>
               ) : (
                 <p className="output-empty">No output yet. Run the cell to see its result here.</p>
               )}

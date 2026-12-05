@@ -1,0 +1,16 @@
+/** Every localStorage key Tau writes, in one place so features cannot drift apart. */
+export const STORAGE_KEYS = {
+  draft: 'tau.draft.v1',
+  runtimeSettings: 'tau.runtime-settings.v1',
+  theme: 'tau.theme',
+  sidebarCollapsed: 'tau.sidebar-collapsed',
+  sidebarWidth: 'tau.sidebar-width',
+  density: 'tau.density',
+  readingMode: 'tau.reading-mode',
+  collapsedCells: 'tau.collapsed-cells',
+  defaultCellLayout: 'tau.default-cell-layout',
+  lastCellKind: 'tau.last-cell-kind',
+  outputWrap: 'tau.output-wrap',
+  recentCommands: 'tau.recent-commands',
+  firstRunHint: 'tau.first-run-hint-dismissed',
+} as const;

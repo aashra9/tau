@@ -1,3 +1,4 @@
+import { STORAGE_KEYS } from './storageKeys';
 import type { Cell, CellKind, RuntimeSettings, TauDocument } from '../types';
 
 export const CELL_KINDS: readonly CellKind[] = [
@@ -45,7 +46,7 @@ export const DEFAULT_SETTINGS: RuntimeSettings = {
   timeoutSecs: 120,
 };
 
-const SETTINGS_KEY = 'tau.runtime-settings.v1';
+const SETTINGS_KEY = STORAGE_KEYS.runtimeSettings;
 const MAX_TIMEOUT_SECS = 3_600;
 
 let idCounter = 0;
@@ -67,10 +68,29 @@ export function createCell(kind: CellKind): Cell {
   return { id: uid(), kind, source: DEFAULT_SOURCES[kind] };
 }
 
-export const INITIAL_DOCUMENT: TauDocument = {
+export const DEFAULT_TITLE = 'Untitled mathematical research';
+
+export function createBlankDocument(): TauDocument {
+  return {
+    format: 'tau',
+    version: 1,
+    title: DEFAULT_TITLE,
+    cells: [{ id: uid(), kind: 'markdown', source: '' }],
+  };
+}
+
+/** True when nothing has been written yet, so the starter panel is useful. */
+export function isFreshNotebook(doc: TauDocument): boolean {
+  return (
+    doc.cells.length > 0 &&
+    doc.cells.every((cell) => !cell.source.trim() && !cell.output)
+  );
+}
+
+export const EXAMPLE_DOCUMENT: TauDocument = {
   format: 'tau',
   version: 1,
-  title: 'Untitled mathematical research',
+  title: DEFAULT_TITLE,
   cells: [
     {
       id: 'c1',
@@ -103,6 +123,14 @@ export const INITIAL_DOCUMENT: TauDocument = {
     },
   ],
 };
+
+/** A deep-enough copy of the example notebook, safe to edit and save over. */
+export function cloneExampleDocument(): TauDocument {
+  return {
+    ...EXAMPLE_DOCUMENT,
+    cells: EXAMPLE_DOCUMENT.cells.map((cell) => ({ ...cell })),
+  };
+}
 
 function normalizeTimeout(value: unknown): number {
   if (typeof value !== 'number' || !Number.isFinite(value)) {
@@ -152,7 +180,7 @@ export function parseDocument(text: string): TauDocument {
   });
 
   if (cells.length === 0) {
-    cells.push(createCell('markdown'));
+    cells.push({ id: uid(), kind: 'markdown', source: '' });
   }
 
   return {
@@ -161,7 +189,7 @@ export function parseDocument(text: string): TauDocument {
     title:
       typeof record.title === 'string' && record.title.trim()
         ? record.title
-        : 'Untitled mathematical research',
+        : DEFAULT_TITLE,
     cells,
   };
 }
