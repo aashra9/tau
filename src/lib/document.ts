@@ -145,6 +145,9 @@ export function parseDocument(text: string): TauDocument {
       kind: isCellKind(cell.kind) ? cell.kind : 'markdown',
       source: typeof cell.source === 'string' ? cell.source : '',
       ...(typeof cell.output === 'string' ? { output: cell.output } : {}),
+      ...(cell.layout === 'stacked' || cell.layout === 'side-by-side'
+        ? { layout: cell.layout }
+        : {}),
     };
   });
 

@@ -49,7 +49,7 @@ npm run test:rust   # Rust unit tests (timeouts, command execution)
 
 - **Notebook layout**: a dockable left pane holds the **Add cell** button, runtime status, a filterable cell outline, and view/workspace actions. The pane can be collapsed to an icon rail or resized by dragging its edge; the notebook takes the remaining width. Cells are reordered by dragging the grip handle.
 - **Add cell picker**: one button opens a searchable chooser for Text, Markdown, LaTeX, SageMath, Python, or Lean 4. Hover between cells to insert at that exact position.
-- **Compact cells**: source and output controls live in the cell header. Hiding the source merges the cell directly into its preview, and hiding output leaves a small `OUTPUT` chip in the header. Whole cells can also be collapsed, and the collapsed state is remembered.
+- **Compact cells**: source and output controls live in the cell header. Hiding the source merges the cell directly into its preview, and hiding output leaves a small `OUTPUT` chip in the header. Click a cell header to collapse it, and the collapsed state is remembered. Markdown and LaTeX cells can switch between side-by-side and stacked editor/preview panes.
 - **Cell options**: the `…` menu can run from here or above, duplicate a cell, convert its type, copy its source or output, clear output, or delete it.
 - **Command palette and search**: `⌘K` opens a searchable command list; `⌘F` finds text across sources and outputs with next/previous navigation.
 - **Shortcut sheet**: press `?` (or `⌘/`) for the full keyboard reference.
@@ -60,7 +60,7 @@ npm run test:rust   # Rust unit tests (timeouts, command execution)
 - **Draft recovery**: unsaved edits are autosaved locally and offered back after a crash or restart.
 - **Run controls**: each executable cell can be run or cancelled, and **Run all** executes every SageMath, Python, and Lean cell in order with a **Stop all** action. The `…` menu can also **Run from here** or **Run above**. A status chip shows Running, OK, or Error with the last execution time, and an errored cell offers a **Settings** shortcut.
 - **Runtime settings** (executable paths, Lean project directory, timeout) are remembered on this device via local storage.
-- **Keyboard shortcuts**: `⌘S` save, `⌘O` open, `⌘K` commands, `⌘F` find, `?` shortcut sheet, `⌘↵` run or compile the focused cell, `⌥⌘↑/↓` move the focused cell, `⌥⌘J/K` focus the next/previous cell, `⇧⌘D` duplicate.
+- **Keyboard shortcuts**: `⌘S` save, `⌘O` open, `⌘K` commands, `⌘F` find, `?` shortcut sheet, `⌘↵` or `⇧↵` run or compile the focused cell, `⌥⌘↑/↓` move the focused cell, `⌥⌘J/K` focus the next/previous cell, `⇧⌘D` duplicate.
 - **Timeouts**: every SageMath, Python, Lean, and LaTeX subprocess is stopped after the configured timeout (120 seconds by default) so a runaway cell cannot hang the app.
 - **LaTeX**: the live preview renders basic inline and display math. Each LaTeX cell can be compiled individually, or use `Compile PDF` in the notebook header to compile all LaTeX cells into one PDF with an **Open PDF** action.
 - **Markdown**: the preview renders headings, paragraphs, lists, blockquotes, fenced code, emphasis, inline code, and inline math. Raw HTML is never injected.

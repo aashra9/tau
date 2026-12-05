@@ -675,7 +675,8 @@ body {
   color: var(--text-label);
   margin: 14px 0;
 }
-.modal label input {
+.modal label input,
+.modal label select {
   display: block;
   width: 100%;
   margin-top: 7px;
@@ -687,7 +688,8 @@ body {
   font: 11px ui-monospace;
   outline: none;
 }
-.modal label input:focus {
+.modal label input:focus,
+.modal label select:focus {
   border-color: var(--focus-border);
 }
 .hint {
@@ -1941,35 +1943,45 @@ a:focus-visible {
   overflow-x: auto;
 }
 
-/* Side-by-side editor and preview on wide screens */
-@media (min-width: 1280px) {
-  .cell-card.notebook-cell.split {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+/* Side-by-side editor and preview */
+.cell-card.notebook-cell.split {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+}
+.split > .cell-toolbar {
+  grid-column: 1 / -1;
+}
+.split > .code-editor {
+  grid-column: 1;
+  grid-row: 2;
+  min-height: 140px;
+}
+.split > .cell-footer {
+  grid-column: 1;
+  grid-row: 3;
+}
+.split > .preview-card {
+  grid-column: 2;
+  grid-row: 2 / span 2;
+  border-top: 0;
+  border-left: 1px solid var(--border-faint);
+}
+.split > .output-card {
+  grid-column: 1 / -1;
+}
+.split > .preview-card.nested .preview-content {
+  min-height: 100%;
+}
+
+/* Automatic layout falls back to stacked on narrow windows; an explicit
+   side-by-side choice is always honored. */
+@media (max-width: 1279px) {
+  .cell-card.notebook-cell.split:not(.layout-side) {
+    display: block;
   }
-  .split > .cell-toolbar {
-    grid-column: 1 / -1;
-  }
-  .split > .code-editor {
-    grid-column: 1;
-    grid-row: 2;
-    min-height: 140px;
-  }
-  .split > .cell-footer {
-    grid-column: 1;
-    grid-row: 3;
-  }
-  .split > .preview-card {
-    grid-column: 2;
-    grid-row: 2 / span 2;
-    border-top: 0;
-    border-left: 1px solid var(--border-faint);
-  }
-  .split > .output-card {
-    grid-column: 1 / -1;
-  }
-  .split > .preview-card.nested .preview-content {
-    min-height: 100%;
+  .cell-card.notebook-cell.split:not(.layout-side) > .preview-card {
+    border-top: 1px solid var(--border-faint);
+    border-left: 0;
   }
 }
 
@@ -2561,4 +2573,108 @@ button:not(:disabled):active {
   .doc-meta {
     display: none;
   }
+}
+
+/* --- Refinements: softer actions, clickable cell headers, hold-to-move --- */
+
+/* Secondary cell actions (Compile, copy, visibility) stay quiet until needed */
+.cell-actions button.soft {
+  border: 1px solid var(--border-faint);
+  background: transparent;
+  color: var(--text-muted);
+  font-weight: 600;
+}
+.cell-actions button.soft:hover:not(:disabled) {
+  border-color: var(--border-card-hover);
+  background: var(--bg-head-nested);
+  color: var(--text-strong);
+}
+.cell-actions button.soft:disabled {
+  opacity: 0.55;
+}
+
+.cell-actions button.icon-only {
+  border-color: transparent;
+  background: transparent;
+  color: var(--text-hint);
+}
+.cell-actions button.icon-only:hover:not(:disabled) {
+  border-color: transparent;
+  background: var(--bg-head-nested);
+  color: var(--text-hover-soft);
+}
+.cell-actions button.layout-toggle[aria-pressed='true'] {
+  color: var(--accent-ink);
+}
+
+.cell-actions button.output-chip {
+  border-color: transparent;
+  color: var(--text-muted);
+}
+.cell-actions button.output-chip:hover:not(:disabled) {
+  border-color: var(--border-faint);
+  background: var(--bg-head-nested);
+  color: var(--text-secondary);
+}
+.cell-actions button.output-chip.on {
+  border-color: var(--border-pill);
+  background: var(--bg-head-nested);
+  color: var(--text-secondary);
+}
+
+/* The whole header collapses the cell, except over interactive controls */
+.cell-toolbar {
+  cursor: pointer;
+  user-select: none;
+}
+.cell-toolbar .cell-actions {
+  cursor: default;
+}
+.cell-toolbar:hover .cell-label {
+  color: var(--text-secondary);
+}
+
+/* Hold-to-move: press and hold the header, then drag the cell */
+.cell-card.holding {
+  opacity: 0.9;
+  cursor: grabbing;
+  box-shadow: 0 16px 40px var(--shadow);
+  transform: scale(1.004);
+}
+.cell-card.hold-drop-before {
+  box-shadow: inset 0 2px 0 var(--accent);
+}
+.cell-card.hold-drop-after {
+  box-shadow: inset 0 -2px 0 var(--accent);
+}
+body.is-holding,
+body.is-holding * {
+  cursor: grabbing !important;
+  user-select: none !important;
+}
+.drag-handle:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+  border-radius: 3px;
+}
+
+/* Output tools: always faintly visible, stronger on hover */
+.output-tools {
+  opacity: 0.55;
+}
+.output-card:hover .output-tools,
+.output-tools:focus-within {
+  opacity: 1;
+}
+.output-tools button {
+  border-color: transparent;
+  background: transparent;
+}
+.output-tools button:hover,
+.output-tools button.on {
+  border-color: var(--border-faint);
+  background: var(--bg-head);
+}
+.output-card pre.expanded {
+  max-height: none;
 }

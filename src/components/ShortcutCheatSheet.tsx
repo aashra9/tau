@@ -22,13 +22,15 @@ const GROUPS: ReadonlyArray<ShortcutGroup> = [
   {
     title: 'Notebook',
     items: [
-      { keys: '⌘↵', label: 'Run or compile the focused cell' },
+      { keys: '⌘↵ / ⇧↵', label: 'Run or compile the focused cell' },
       { keys: '⌘Z', label: 'Undo structural change' },
       { keys: '⇧⌘Z', label: 'Redo' },
       { keys: '⇧⌘D', label: 'Duplicate focused cell' },
       { keys: '⌥⌘↑ / ↓', label: 'Move focused cell up or down' },
       { keys: '⌥⌘K / J', label: 'Focus previous or next cell' },
       { keys: 'Drag ⠿', label: 'Reorder a cell with the mouse' },
+      { keys: 'Hold header', label: 'Press and hold, then drag to reorder' },
+      { keys: '↑ / ↓', label: 'Move a focused cell (on the grip handle)' },
     ],
   },
   {

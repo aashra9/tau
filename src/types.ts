@@ -2,6 +2,9 @@ export type CellKind = 'text' | 'markdown' | 'latex' | 'sage' | 'python' | 'lean
 
 export type CellStatus = 'ok' | 'error' | 'running';
 
+/** How the source editor and preview are arranged inside a cell. */
+export type CellLayout = 'stacked' | 'side-by-side';
+
 export interface Cell {
   id: string;
   kind: CellKind;
@@ -9,6 +12,7 @@ export interface Cell {
   output?: string;
   status?: CellStatus;
   elapsedMs?: number;
+  layout?: CellLayout;
 }
 
 export interface TauDocument {

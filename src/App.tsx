@@ -53,6 +53,7 @@ import { applyTheme, loadTheme, saveTheme, type Theme } from './lib/theme';
 import type {
   Cell,
   CellKind,
+  CellLayout,
   Notice,
   RunResult,
   RuntimeSettings,
@@ -137,6 +138,10 @@ export default function App() {
   const [collapsedCells, setCollapsedCells] = useState<string[]>(() =>
     loadPreference<string[]>('tau.collapsed-cells', []),
   );
+  const [defaultCellLayout, setDefaultCellLayout] = useState<CellLayout | 'auto'>(() => {
+    const stored = loadPreference<string>('tau.default-cell-layout', 'auto');
+    return stored === 'stacked' || stored === 'side-by-side' ? stored : 'auto';
+  });
   const [outlineFilter, setOutlineFilter] = useState('');
   const [showShortcuts, setShowShortcuts] = useState(false);
   const [scrolled, setScrolled] = useState(false);
@@ -328,6 +333,9 @@ export default function App() {
   useEffect(() => {
     savePreference('tau.collapsed-cells', collapsedCells);
   }, [collapsedCells]);
+  useEffect(() => {
+    savePreference('tau.default-cell-layout', defaultCellLayout);
+  }, [defaultCellLayout]);
 
   const toggleCellCollapsed = useCallback((id: string) => {
     setCollapsedCells((current) =>
@@ -396,6 +404,7 @@ export default function App() {
       const startedAt = performance.now();
       beginBusy(id);
       patchCell(id, { status: 'running', output: 'Running locally…', elapsedMs: undefined });
+      cardRefs.current.get(id)?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
       setNotice({ message: 'Running cell locally…', tone: 'info' });
 
       try {
@@ -821,6 +830,7 @@ export default function App() {
   const addCell = useCallback(
     (kind: CellKind) => {
       const cell = createCell(kind);
+      if (defaultCellLayout !== 'auto') cell.layout = defaultCellLayout;
       const target = addCellIndex;
       commitDoc((previous) => {
         const cells = [...previous.cells];
@@ -832,7 +842,7 @@ export default function App() {
       setAddCellIndex(null);
       window.requestAnimationFrame(() => editorsRef.current.get(cell.id)?.focus());
     },
-    [addCellIndex, commitDoc],
+    [addCellIndex, commitDoc, defaultCellLayout],
   );
 
   const deleteCell = useCallback(
@@ -863,8 +873,14 @@ export default function App() {
             : cell,
         ),
       }));
+      pushToast({
+        message: `Cell converted to ${CELL_LABELS[kind]}`,
+        tone: 'info',
+        actionLabel: 'Undo',
+        onAction: undo,
+      });
     },
-    [commitDoc],
+    [commitDoc, pushToast, undo],
   );
 
   const duplicateCell = useCallback(
@@ -877,6 +893,7 @@ export default function App() {
           id: uid(),
           kind: source.kind,
           source: source.source,
+          ...(source.layout ? { layout: source.layout } : {}),
         };
         const cells = [...previous.cells];
         cells.splice(index + 1, 0, copy);
@@ -934,6 +951,27 @@ export default function App() {
         return { ...previous, cells };
       });
       window.requestAnimationFrame(() => editorsRef.current.get(id)?.focus());
+    },
+    [commitDoc],
+  );
+
+  const insertCellAt = useCallback(
+    (id: string, where: 'above' | 'below') => {
+      const index = docRef.current.cells.findIndex((cell) => cell.id === id);
+      if (index < 0) return;
+      openAddCell(where === 'above' ? index : index + 1);
+    },
+    [openAddCell],
+  );
+
+  const setCellLayout = useCallback(
+    (id: string, layout: CellLayout) => {
+      commitDoc((previous) => ({
+        ...previous,
+        cells: previous.cells.map((cell) =>
+          cell.id === id ? { ...cell, layout } : cell,
+        ),
+      }));
     },
     [commitDoc],
   );
@@ -1247,6 +1285,18 @@ export default function App() {
       label: sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar',
       group: 'View',
       run: () => setSidebarCollapsed((value) => !value),
+    },
+    {
+      id: 'collapse-all',
+      label: 'Collapse all cells',
+      group: 'View',
+      run: () => setCollapsedCells(doc.cells.map((cell) => cell.id)),
+    },
+    {
+      id: 'expand-all',
+      label: 'Expand all cells',
+      group: 'View',
+      run: () => setCollapsedCells([]),
     },
     {
       id: 'settings',
@@ -1643,6 +1693,10 @@ export default function App() {
                     if (draggingId) moveCellTo(draggingId, targetId, position);
                     setDraggingId(null);
                   }}
+                  onMoveBy={moveCellBy}
+                  onMoveTo={moveCellTo}
+                  onInsertAt={insertCellAt}
+                  onChangeLayout={setCellLayout}
                   onDuplicate={duplicateCell}
                   onChangeKind={changeCellKind}
                   onClearOutput={clearCellOutput}
@@ -1709,6 +1763,8 @@ export default function App() {
             setNotice({ message: 'Runtime settings reset', tone: 'info' });
           }}
           onRecheck={() => void recheckTools()}
+          defaultCellLayout={defaultCellLayout}
+          onDefaultCellLayoutChange={setDefaultCellLayout}
           onClose={() => setShowSettings(false)}
         />
       )}

@@ -135,7 +135,9 @@ Every cell is always visible and editable in the single main pane. Cells are sho
 - Use the **eye** button in a cell header to hide or show its source. When the source is hidden, the header and the preview are merged so the preview uses the freed space.
 - Click the **OUTPUT** chip in the header to collapse or expand that cell's output. When collapsed, only the chip remains instead of a full output header.
 - Use the chevron at the left of a cell header to collapse the entire cell to one line; the collapsed state is remembered.
-- Drag the **grip handle** at the left of a cell header to move the cell above or below another cell. There are no separate move buttons.
+- Drag the **grip handle** at the left of a cell header to move the cell above or below another cell, or press and hold anywhere on the header and drag. The `…` menu also has **Move up** / **Move down**, and the focused grip handle responds to `↑` / `↓`.
+- Click anywhere on a cell header (away from its buttons) to collapse or expand the cell.
+- For Markdown and LaTeX cells, the header layout button switches the editor and preview between **side by side** and **stacked** (editor above preview). The default for new cells is set in Settings → Advanced.
 - Open the **…** menu for Run from here, Run above, Duplicate, Convert to…, Copy source, Copy output, Clear output, and Delete. Deleting or clearing output shows an Undo toast.
 - Use the **Undo** and **Redo** buttons (or `⌘Z` / `⇧⌘Z` outside a text editor) for structural changes.
 - `⌘↵` while editing a cell runs or compiles that cell.
@@ -308,7 +310,7 @@ Because Tau is launched as a desktop app, it may not inherit your shell's `PATH`
 | `?` or `⌘/` | Show the shortcut sheet |
 | `⌘S` | Save document |
 | `⌘O` | Open document |
-| `⌘↵` | Run the focused SageMath/Python/Lean cell, or compile the focused LaTeX cell |
+| `⌘↵` / `⇧↵` | Run the focused SageMath/Python/Lean cell, or compile the focused LaTeX cell |
 | `⌘Z` | Undo the last structural change (outside a text editor) |
 | `⇧⌘Z` | Redo |
 | `⌥⌘↑` / `⌥⌘↓` | Move the focused cell up or down |

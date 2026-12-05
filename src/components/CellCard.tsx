@@ -5,30 +5,39 @@ import {
   useState,
   type DragEvent as ReactDragEvent,
   type KeyboardEvent as ReactKeyboardEvent,
+  type MouseEvent as ReactMouseEvent,
+  type PointerEvent as ReactPointerEvent,
 } from 'react';
 import {
   AlertTriangle,
+  ArrowDown,
+  ArrowUp,
   Braces,
   Check,
   ChevronDown,
   ChevronRight,
   ChevronUp,
   ClipboardCopy,
+  Columns2,
   CopyPlus,
   Eye,
   EyeOff,
   FileDown,
   GripVertical,
   Loader2,
+  Maximize2,
+  Minimize2,
   MoreHorizontal,
   Play,
+  Plus,
+  Rows2,
   Settings2,
   Square,
   Terminal,
   Trash2,
   WrapText,
 } from 'lucide-react';
-import type { Cell, CellKind } from '../types';
+import type { Cell, CellKind, CellLayout } from '../types';
 import { CELL_KINDS, CELL_LABELS, cellEditorLabel } from '../lib/document';
 import { parseAnsi } from '../lib/ansi';
 import { diagnosticOffset, parseLeanDiagnostics } from '../lib/lean';
@@ -58,6 +67,10 @@ interface CellCardProps {
   onDragStart: (id: string) => void;
   onDragEnd: () => void;
   onDropOn: (id: string, position: DropPosition) => void;
+  onMoveBy: (id: string, direction: -1 | 1) => void;
+  onMoveTo: (sourceId: string, targetId: string, position: DropPosition) => void;
+  onInsertAt: (id: string, where: 'above' | 'below') => void;
+  onChangeLayout: (id: string, layout: CellLayout) => void;
   onDuplicate: (id: string) => void;
   onChangeKind: (id: string, kind: CellKind) => void;
   onClearOutput: (id: string) => void;
@@ -97,6 +110,10 @@ export function CellCard({
   onDragStart,
   onDragEnd,
   onDropOn,
+  onMoveBy,
+  onMoveTo,
+  onInsertAt,
+  onChangeLayout,
   onDuplicate,
   onChangeKind,
   onClearOutput,
@@ -108,17 +125,33 @@ export function CellCard({
 }: CellCardProps) {
   const [showInput, setShowInput] = useState(true);
   const [showOutput, setShowOutput] = useState(true);
+  const [expandOutput, setExpandOutput] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [convertOpen, setConvertOpen] = useState(false);
   const [wrapOutput, setWrapOutput] = useState(true);
   const [dropPosition, setDropPosition] = useState<DropPosition | null>(null);
+  const [holding, setHolding] = useState(false);
   const cardRef = useRef<HTMLElement | null>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   const editorRef = useRef<HTMLTextAreaElement | null>(null);
+  const suppressClickRef = useRef(false);
+  const holdRef = useRef<{
+    pointerId: number;
+    startX: number;
+    startY: number;
+    active: boolean;
+    moved: boolean;
+    target: { id: string; position: DropPosition } | null;
+    timer: number | null;
+  } | null>(null);
 
   const executable = cell.kind === 'sage' || cell.kind === 'python' || cell.kind === 'lean';
   const previewable = cell.kind === 'markdown' || cell.kind === 'latex';
   const editorVisible = showInput && !readingMode && !collapsed;
+  const splitEligible = previewable && editorVisible && cell.layout !== 'stacked';
+  const layoutIsSideBySide =
+    cell.layout === 'side-by-side' ||
+    (cell.layout === undefined && typeof window !== 'undefined' && window.innerWidth >= 1280);
   const lineCount = cell.source.split('\n').length;
   const rows = Math.min(20, Math.max(4, lineCount + 1));
   const placeholder =
@@ -138,6 +171,7 @@ export function CellCard({
   const diagnostics =
     cell.kind === 'lean' && cell.output ? parseLeanDiagnostics(cell.output) : [];
   const outputSpans = cell.output ? parseAnsi(cell.output) : [];
+  const outputClass = `${wrapOutput ? 'wrap' : ''}${expandOutput ? ' expanded' : ''}`.trim();
 
   const setCard = useCallback(
     (node: HTMLElement | null) => {
@@ -168,14 +202,154 @@ export function CellCard({
   }, [menuOpen]);
 
   const handleKeyDown = (event: ReactKeyboardEvent<HTMLTextAreaElement>) => {
-    if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') {
+    if (event.nativeEvent.isComposing) return;
+    const modEnter = (event.metaKey || event.ctrlKey) && event.key === 'Enter';
+    const shiftEnter =
+      event.key === 'Enter' &&
+      event.shiftKey &&
+      !event.metaKey &&
+      !event.ctrlKey &&
+      !event.altKey;
+    if (!modEnter && !shiftEnter) return;
+    if (executable) {
       event.preventDefault();
-      if (executable) {
-        onRun(cell);
-      } else if (cell.kind === 'latex') {
-        onCompile(cell);
-      }
+      onRun(cell);
+    } else if (cell.kind === 'latex') {
+      event.preventDefault();
+      onCompile(cell);
     }
+  };
+
+  const handleToolbarClick = (event: ReactMouseEvent<HTMLDivElement>) => {
+    if (suppressClickRef.current) {
+      suppressClickRef.current = false;
+      return;
+    }
+    if (holdRef.current?.active) return;
+    const target = event.target as HTMLElement;
+    if (
+      target.closest(
+        'button, a, input, textarea, select, [role="button"], [role="menuitem"], [role="menu"], .cell-menu, .cell-actions',
+      )
+    ) {
+      return;
+    }
+    if (window.getSelection()?.toString()) return;
+    onToggleCollapsed(cell.id);
+  };
+
+  const clearHoldIndicators = () => {
+    document
+      .querySelectorAll('.cell-card.hold-drop-before, .cell-card.hold-drop-after')
+      .forEach((element) => element.classList.remove('hold-drop-before', 'hold-drop-after'));
+  };
+
+  const endHold = useCallback(
+    (commit: boolean) => {
+      const state = holdRef.current;
+      if (!state) return;
+      if (state.timer !== null) window.clearTimeout(state.timer);
+      if (commit && state.active && state.target) {
+        onMoveTo(cell.id, state.target.id, state.target.position);
+      }
+      if (state.active && state.moved) {
+        suppressClickRef.current = true;
+        window.setTimeout(() => {
+          suppressClickRef.current = false;
+        }, 150);
+      }
+      holdRef.current = null;
+      setHolding(false);
+      clearHoldIndicators();
+      document.body.classList.remove('is-holding');
+    },
+    [cell.id, onMoveTo],
+  );
+
+  const handleToolbarPointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (event.button !== 0 || holdRef.current) return;
+    const target = event.target as HTMLElement;
+    if (
+      target.closest(
+        'button, a, input, textarea, select, [role="button"], [role="menuitem"], [role="menu"], .cell-menu, .cell-actions',
+      )
+    ) {
+      return;
+    }
+    if (window.getSelection()?.toString()) return;
+    const state = {
+      pointerId: event.pointerId,
+      startX: event.clientX,
+      startY: event.clientY,
+      active: false,
+      moved: false,
+      target: null as { id: string; position: DropPosition } | null,
+      timer: null as number | null,
+    };
+    state.timer = window.setTimeout(() => {
+      if (holdRef.current !== state) return;
+      state.active = true;
+      setHolding(true);
+      document.body.classList.add('is-holding');
+    }, 260);
+    holdRef.current = state;
+  };
+
+  useEffect(() => {
+    const handleMove = (event: PointerEvent) => {
+      const state = holdRef.current;
+      if (!state || event.pointerId !== state.pointerId) return;
+      if (!state.active) {
+        if (Math.hypot(event.clientX - state.startX, event.clientY - state.startY) > 8) {
+          if (state.timer !== null) window.clearTimeout(state.timer);
+          holdRef.current = null;
+        }
+        return;
+      }
+      event.preventDefault();
+      state.moved = true;
+      suppressClickRef.current = true;
+      const element = document.elementFromPoint(event.clientX, event.clientY);
+      const card = element?.closest<HTMLElement>('.cell-card[data-cell-id]');
+      const id = card?.dataset.cellId;
+      clearHoldIndicators();
+      if (!card || !id || id === cell.id) {
+        state.target = null;
+        return;
+      }
+      const rect = card.getBoundingClientRect();
+      const position: DropPosition =
+        event.clientY < rect.top + rect.height / 2 ? 'before' : 'after';
+      state.target = { id, position };
+      card.classList.add(position === 'before' ? 'hold-drop-before' : 'hold-drop-after');
+    };
+    const handleUp = (event: PointerEvent) => {
+      const state = holdRef.current;
+      if (!state || event.pointerId !== state.pointerId) return;
+      endHold(true);
+    };
+    const handleCancel = () => endHold(false);
+    const handleEscape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') endHold(false);
+    };
+    document.addEventListener('pointermove', handleMove, { passive: false });
+    document.addEventListener('pointerup', handleUp);
+    document.addEventListener('pointercancel', handleCancel);
+    document.addEventListener('keydown', handleEscape);
+    window.addEventListener('blur', handleCancel);
+    return () => {
+      document.removeEventListener('pointermove', handleMove);
+      document.removeEventListener('pointerup', handleUp);
+      document.removeEventListener('pointercancel', handleCancel);
+      document.removeEventListener('keydown', handleEscape);
+      window.removeEventListener('blur', handleCancel);
+      document.body.classList.remove('is-holding');
+      clearHoldIndicators();
+    };
+  }, [cell.id, endHold]);
+
+  const toggleLayout = () => {
+    onChangeLayout(cell.id, layoutIsSideBySide ? 'stacked' : 'side-by-side');
   };
 
   const jumpToDiagnostic = (line: number, column: number) => {
@@ -245,15 +419,20 @@ export function CellCard({
       className={`cell-card notebook-cell kind-${cell.kind}${dragging ? ' dragging' : ''}${
         dropPosition ? ` drop-${dropPosition}` : ''
       }${active ? ' active' : ''}${collapsed ? ' collapsed' : ''}${
-        previewable && editorVisible ? ' split' : ''
-      }`}
+        splitEligible ? ' split' : ''
+      }${cell.layout === 'side-by-side' ? ' layout-side' : ''}${holding ? ' holding' : ''}`}
+      data-cell-id={cell.id}
       aria-label={`${CELL_LABELS[cell.kind]} cell ${index + 1}`}
       onPointerDown={() => onFocusCell(cell.id)}
       onDragOver={handleDragOver}
       onDragLeave={handleDragLeave}
       onDrop={handleDrop}
     >
-      <div className="cell-toolbar">
+      <div
+        className="cell-toolbar"
+        onClick={handleToolbarClick}
+        onPointerDown={handleToolbarPointerDown}
+      >
         <div className="cell-heading">
           <button
             type="button"
@@ -269,11 +448,16 @@ export function CellCard({
             className="drag-handle"
             draggable
             role="button"
-            tabIndex={-1}
-            title="Drag to reorder"
-            aria-label="Drag to reorder cell"
+            tabIndex={0}
+            title="Drag to reorder · ↑/↓ to move"
+            aria-label="Reorder cell: drag, or press arrow keys"
             onDragStart={handleDragStart}
             onDragEnd={handleDragEnd}
+            onKeyDown={(event) => {
+              if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return;
+              event.preventDefault();
+              onMoveBy(cell.id, event.key === 'ArrowUp' ? -1 : 1);
+            }}
           >
             <GripVertical size={14} />
           </span>
@@ -336,6 +520,27 @@ export function CellCard({
             </button>
           )}
 
+          {previewable && (
+            <button
+              type="button"
+              className="icon-only layout-toggle"
+              aria-pressed={layoutIsSideBySide}
+              title={
+                layoutIsSideBySide
+                  ? 'Stack editor above preview'
+                  : 'Show editor and preview side by side'
+              }
+              aria-label={
+                layoutIsSideBySide
+                  ? 'Stack editor above preview'
+                  : 'Show editor and preview side by side'
+              }
+              onClick={toggleLayout}
+            >
+              {layoutIsSideBySide ? <Columns2 size={13} /> : <Rows2 size={13} />}
+            </button>
+          )}
+
           <button
             type="button"
             className="visibility-toggle icon-only"
@@ -381,13 +586,24 @@ export function CellCard({
                 <Square size={11} fill="currentColor" /> Cancel
               </button>
             ) : (
-              <button type="button" className="run" onClick={() => onRun(cell)}>
+              <button
+                type="button"
+                className="run"
+                onClick={() => onRun(cell)}
+                title="Run this cell (⇧↵ or ⌘↵)"
+              >
                 <Play size={13} fill="currentColor" /> Run
               </button>
             ))}
 
           {cell.kind === 'latex' && (
-            <button type="button" onClick={() => onCompile(cell)} disabled={busy}>
+            <button
+              type="button"
+              className="soft"
+              onClick={() => onCompile(cell)}
+              disabled={busy}
+              title="Compile this cell (⇧↵ or ⌘↵)"
+            >
               {busy ? <Loader2 size={13} className="spin" /> : <FileDown size={13} />}
               {busy ? 'Compiling' : 'Compile'}
             </button>
@@ -422,6 +638,38 @@ export function CellCard({
                   onClick={menuItem(() => onRunAbove(cell.id))}
                 >
                   <Play size={13} /> Run above
+                </button>
+                <div className="cell-menu-separator" role="separator" />
+                <button
+                  type="button"
+                  role="menuitem"
+                  disabled={index === 0}
+                  onClick={menuItem(() => onMoveBy(cell.id, -1))}
+                >
+                  <ArrowUp size={13} /> Move up
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  disabled={index === total - 1}
+                  onClick={menuItem(() => onMoveBy(cell.id, 1))}
+                >
+                  <ArrowDown size={13} /> Move down
+                </button>
+                <div className="cell-menu-separator" role="separator" />
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={menuItem(() => onInsertAt(cell.id, 'above'))}
+                >
+                  <Plus size={13} /> Insert above
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={menuItem(() => onInsertAt(cell.id, 'below'))}
+                >
+                  <Plus size={13} /> Insert below
                 </button>
                 <div className="cell-menu-separator" role="separator" />
                 <button type="button" role="menuitem" onClick={menuItem(() => onDuplicate(cell.id))}>
@@ -547,6 +795,16 @@ export function CellCard({
                 >
                   <WrapText size={12} />
                 </button>
+                <button
+                  type="button"
+                  title={expandOutput ? 'Collapse output height' : 'Expand output height'}
+                  aria-label={expandOutput ? 'Collapse output height' : 'Expand output height'}
+                  aria-pressed={expandOutput}
+                  className={expandOutput ? 'on' : ''}
+                  onClick={() => setExpandOutput((value) => !value)}
+                >
+                  {expandOutput ? <Minimize2 size={12} /> : <Maximize2 size={12} />}
+                </button>
               </div>
               {diagnostics.length > 0 ? (
                 <>
@@ -569,11 +827,11 @@ export function CellCard({
                   </div>
                   <details className="raw-output">
                     <summary>Raw output</summary>
-                    <pre className={wrapOutput ? 'wrap' : ''}>{cell.output}</pre>
+                    <pre className={outputClass}>{cell.output}</pre>
                   </details>
                 </>
               ) : cell.output.trim() ? (
-                <pre className={wrapOutput ? 'wrap' : ''}>
+                <pre className={outputClass}>
                   {outputSpans.map((span, spanIndex) => (
                     <span
                       key={spanIndex}

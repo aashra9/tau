@@ -1,7 +1,7 @@
 import { useCallback, useRef, useState } from 'react';
 import { FolderOpen, RefreshCw, X } from 'lucide-react';
 import { open as openDialog } from '@tauri-apps/plugin-dialog';
-import type { RuntimeSettings, ToolStatus } from '../types';
+import type { CellLayout, RuntimeSettings, ToolStatus } from '../types';
 import { useModalFocus } from '../lib/modalFocus';
 
 export type SettingsTab = 'runtimes' | 'lean' | 'latex' | 'advanced';
@@ -13,6 +13,8 @@ interface SettingsModalProps {
   onChange: (patch: Partial<RuntimeSettings>) => void;
   onReset: () => void;
   onRecheck: () => void;
+  defaultCellLayout: CellLayout | 'auto';
+  onDefaultCellLayoutChange: (layout: CellLayout | 'auto') => void;
   onClose: () => void;
 }
 
@@ -89,6 +91,8 @@ export function SettingsModal({
   onChange,
   onReset,
   onRecheck,
+  defaultCellLayout,
+  onDefaultCellLayoutChange,
   onClose,
 }: SettingsModalProps) {
   const [tab, setTab] = useState<SettingsTab>(initialTab);
@@ -247,6 +251,25 @@ export function SettingsModal({
                 Every SageMath, Python, Lean, and LaTeX subprocess is stopped after this many
                 seconds. Individual cells can also be cancelled while they run.
               </p>
+
+              <label>
+                Default layout for new cells
+                <select
+                  value={defaultCellLayout}
+                  onChange={(event) =>
+                    onDefaultCellLayoutChange(event.target.value as CellLayout | 'auto')
+                  }
+                >
+                  <option value="auto">Automatic (side by side on wide windows)</option>
+                  <option value="side-by-side">Side by side</option>
+                  <option value="stacked">Stacked (editor above preview)</option>
+                </select>
+              </label>
+              <p className="hint">
+                Applies to new cells. Each cell can override this from the layout button in its
+                header.
+              </p>
+
               <div className="modal-actions inline-actions">
                 <button type="button" className="ghost" onClick={onReset}>
                   Reset defaults
