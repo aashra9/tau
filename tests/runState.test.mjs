@@ -17,6 +17,7 @@ test('only executable cells are runnable', () => {
   assert.equal(isRunnableCell(cell({ kind: 'polymake' })), true);
   assert.equal(isRunnableCell(cell({ kind: 'oscar' })), true);
   assert.equal(isRunnableCell(cell({ kind: 'z3' })), true);
+  assert.equal(isRunnableCell(cell({ kind: 'dafny' })), true);
   assert.equal(isRunnableCell(cell({ kind: 'lean' })), true);
   assert.equal(isRunnableCell(cell({ kind: 'latex' })), false);
   assert.equal(isRunnableCell(cell({ kind: 'markdown' })), false);
@@ -88,6 +89,8 @@ test('staleCellIds keeps each one-shot runtime in its own context group', () => 
     cell({ id: 'o2', kind: 'oscar', source: 'o2v1' }),
     cell({ id: 'z1', kind: 'z3', source: 'z1v2' }),
     cell({ id: 'z2', kind: 'z3', source: 'z2v1' }),
+    cell({ id: 'd1', kind: 'dafny', source: 'd1v2' }),
+    cell({ id: 'd2', kind: 'dafny', source: 'd2v1' }),
     cell({ id: 'l1', kind: 'lean', source: 'l1v1' }),
   ];
   const sources = {
@@ -98,8 +101,10 @@ test('staleCellIds keeps each one-shot runtime in its own context group', () => 
     o2: 'o2v1',
     z1: 'z1v1',
     z2: 'z2v1',
+    d1: 'd1v1',
+    d2: 'd2v1',
     l1: 'l1v1',
   };
   // Only the later cell of each changed runtime shares its context.
-  assert.deepEqual(staleCellIds(cells, sources), ['m2', 'o2', 'z2']);
+  assert.deepEqual(staleCellIds(cells, sources), ['m2', 'o2', 'z2', 'd2']);
 });

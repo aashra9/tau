@@ -1604,6 +1604,66 @@ fn run_lean(
     Ok(result)
 }
 
+/// Write `code` to a temporary script and run `bin` with `args` followed by the
+/// script path. Used by one-shot runtimes such as Dafny that have no session.
+#[allow(clippy::too_many_arguments)]
+fn run_source_file(
+    code: &str,
+    suffix: &str,
+    label: &str,
+    bin: &str,
+    args: &[&str],
+    timeout_secs: Option<u64>,
+    run_id: Option<&str>,
+    app: Option<&tauri::AppHandle>,
+    restricted: Option<bool>,
+) -> Result<RunResult, String> {
+    // Run inside a writable directory: a packaged app starts with `/` as its
+    // working directory, and these runtimes write object and temporary files
+    // relative to the current directory.
+    let dir = tempfile::Builder::new()
+        .prefix("tau-script-")
+        .tempdir()
+        .map_err(|error| format!("Could not create a temporary {label} directory: {error}"))?;
+    let path = dir.path().join(format!("script{suffix}"));
+    std::fs::write(&path, code)
+        .map_err(|error| format!("Could not write the temporary {label} file: {error}"))?;
+
+    // The temporary directory stays alive until the command has finished.
+    let mut command = command(bin);
+    command.current_dir(dir.path()).args(args).arg(&path);
+    apply_sandbox(&mut command, restricted);
+    run_command(command, execution_timeout(timeout_secs), run_id, app).map_err(|error| {
+        format!(
+            "Could not start {label} (`{bin}`). Check the executable path in Settings. Details: {error}"
+        )
+    })
+}
+
+#[tauri::command]
+fn run_dafny(
+    code: String,
+    executable: Option<String>,
+    timeout_secs: Option<u64>,
+    run_id: Option<String>,
+    app: tauri::AppHandle,
+    restricted: Option<bool>,
+) -> Result<RunResult, String> {
+    let bin = resolve_executable(executable, "dafny");
+    check_executable(&bin)?;
+    run_source_file(
+        &code,
+        ".dfy",
+        "Dafny",
+        &bin,
+        &["verify"],
+        timeout_secs,
+        run_id.as_deref(),
+        Some(&app),
+        restricted,
+    )
+}
+
 #[tauri::command]
 fn run_macaulay2(
     code: String,
@@ -1816,8 +1876,7 @@ fn z3_clean(output: &str, _request: &str) -> String {
         let _sort = parts.next();
         let mut value: String = parts.collect::<Vec<_>>().join(" ");
         value = value.trim_end_matches(')').trim().to_string();
-        let mut depth =
-            trimmed.matches('(').count() as i32 - trimmed.matches(')').count() as i32;
+        let mut depth = trimmed.matches('(').count() as i32 - trimmed.matches(')').count() as i32;
         while depth > 0 {
             let Some(next) = lines.next() else { break };
             depth += next.matches('(').count() as i32 - next.matches(')').count() as i32;
@@ -2346,6 +2405,7 @@ fn check_tools(
     julia: Option<String>,
     z3: Option<String>,
     lean: Option<String>,
+    dafny: Option<String>,
     lean_project: Option<String>,
     pdflatex: Option<String>,
 ) -> serde_json::Value {
@@ -2357,6 +2417,7 @@ fn check_tools(
     let julia_bin = resolve_executable(julia, "julia");
     let z3_bin = resolve_executable(z3, "z3");
     let lean_bin = resolve_executable(lean, "lean");
+    let dafny_bin = resolve_executable(dafny, "dafny");
     let latex_bin = resolve_executable(pdflatex, "pdflatex");
 
     // Probe independently so a slow Sage startup does not delay the other checks.
@@ -2388,6 +2449,10 @@ fn check_tools(
         let bin = lean_bin.clone();
         thread::spawn(move || probe_version(&bin, TOOL_PROBE_TIMEOUT))
     };
+    let dafny_task = {
+        let bin = dafny_bin.clone();
+        thread::spawn(move || probe_version(&bin, TOOL_PROBE_TIMEOUT))
+    };
     let latex_task = {
         let bin = latex_bin.clone();
         thread::spawn(move || probe_version(&bin, TOOL_PROBE_TIMEOUT))
@@ -2400,6 +2465,7 @@ fn check_tools(
     let (oscar_ok, oscar_version) = julia_task.join().unwrap_or((false, String::new()));
     let (z3_ok, z3_version) = z3_task.join().unwrap_or((false, String::new()));
     let (lean_ok, lean_version) = lean_task.join().unwrap_or((false, String::new()));
+    let (dafny_ok, dafny_version) = dafny_task.join().unwrap_or((false, String::new()));
     let (latex_ok, latex_version) = latex_task.join().unwrap_or((false, String::new()));
 
     serde_json::json!({
@@ -2410,6 +2476,7 @@ fn check_tools(
         "oscar": oscar_ok,
         "z3": z3_ok,
         "lean": lean_ok,
+        "dafny": dafny_ok,
         "mathlib": mathlib,
         "pdflatex": latex_ok,
         "paths": {
@@ -2420,6 +2487,7 @@ fn check_tools(
             "oscar": julia_bin,
             "z3": z3_bin,
             "lean": lean_bin,
+            "dafny": dafny_bin,
             "pdflatex": latex_bin,
         },
         "versions": {
@@ -2430,6 +2498,7 @@ fn check_tools(
             "oscar": oscar_version,
             "z3": z3_version,
             "lean": lean_version,
+            "dafny": dafny_version,
             "pdflatex": latex_version,
         },
     })
@@ -2579,6 +2648,7 @@ pub fn run() {
             run_oscar,
             run_z3,
             run_lean,
+            run_dafny,
             compile_latex,
             cancel_run,
             reset_kernels,
@@ -2777,6 +2847,76 @@ mod tests {
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755))
             .expect("make script executable");
         path
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn runs_source_files_from_a_writable_temp_directory() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        // A fake runtime: report its working directory and the script's
+        // directory, then leave a side-effect file next to the script.
+        let path = write_script(
+            dir.path(),
+            "#!/bin/sh\n\
+             echo \"cwd:$(/bin/pwd -P)\"\n\
+             echo \"script-dir:$(cd \"$(dirname \"$2\")\" && /bin/pwd -P)\"\n\
+             echo \"arg:$1\"\n\
+             cat \"$2\"\n\
+             touch side-effect.txt\n",
+        );
+        let bin = path.to_string_lossy().into_owned();
+        let result = run_source_file(
+            "make tau;\n",
+            ".dfy",
+            "Dafny",
+            &bin,
+            &["verify"],
+            Some(10),
+            None,
+            None,
+            None,
+        )
+        .expect("script should run");
+        assert!(result.success, "{}", result.stderr);
+        assert!(result.stdout.contains("arg:verify"), "{}", result.stdout);
+        assert!(result.stdout.contains("make tau;"), "{}", result.stdout);
+        let field = |name: &str| {
+            result
+                .stdout
+                .lines()
+                .find_map(|line| line.strip_prefix(&format!("{name}:")))
+                .map(str::to_owned)
+                .unwrap_or_else(|| panic!("missing {name} in {}", result.stdout))
+        };
+        let cwd = field("cwd");
+        assert_ne!(
+            cwd, "/",
+            "the read-only app working directory must not be used"
+        );
+        assert_eq!(cwd, field("script-dir"));
+        // The script directory is temporary and removed after the run.
+        assert!(!std::path::Path::new(&cwd).exists(), "{cwd}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn dafny_verifies_a_program() {
+        if !runtime_available("dafny") {
+            return;
+        }
+        let result = run_source_file(
+            "method Inc(x: int) returns (y: int)\n  ensures y == x + 1\n{\n  y := x + 1;\n}",
+            ".dfy",
+            "Dafny",
+            "dafny",
+            &["verify"],
+            Some(120),
+            None,
+            None,
+            None,
+        )
+        .expect("dafny should run");
+        assert!(result.success, "{} {}", result.stdout, result.stderr);
     }
 
     #[cfg(unix)]
@@ -3033,8 +3173,7 @@ mod tests {
 
     #[test]
     fn formats_z3_models_readably() {
-        let output =
-            "sat\n(\n  (define-fun x () Int\n    6)\n  (define-fun y () Int\n    4)\n)\n";
+        let output = "sat\n(\n  (define-fun x () Int\n    6)\n  (define-fun y () Int\n    4)\n)\n";
         let cleaned = z3_clean(output, "");
         assert!(cleaned.contains("x = 6"), "{cleaned}");
         assert!(cleaned.contains("y = 4"), "{cleaned}");

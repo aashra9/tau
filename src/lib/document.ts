@@ -1,5 +1,5 @@
 import { STORAGE_KEYS } from './storageKeys';
-import { RUNTIME_EXECUTABLE_DEFAULTS, RUNTIMES } from './runtimes';
+import { RUNTIME_EXECUTABLE_DEFAULTS, RUNTIMES, type RuntimeExecutableSetting } from './runtimes';
 import type { Cell, CellKind, RuntimeSettings, TauDocument } from '../types';
 
 export const CELL_KINDS: readonly CellKind[] = [
@@ -275,35 +275,19 @@ export function loadSettings(): RuntimeSettings {
     const stored = localStorage.getItem(SETTINGS_KEY);
     if (!stored) return { ...DEFAULT_SETTINGS };
     const parsed = JSON.parse(stored) as Partial<RuntimeSettings>;
+    const runtimePaths = Object.fromEntries(
+      RUNTIMES.map((runtime) => {
+        const value = parsed[runtime.executableSetting];
+        return [
+          runtime.executableSetting,
+          typeof value === 'string' && value.trim()
+            ? value
+            : DEFAULT_SETTINGS[runtime.executableSetting],
+        ];
+      }),
+    ) as Pick<RuntimeSettings, RuntimeExecutableSetting>;
     return {
-      sagePath:
-        typeof parsed.sagePath === 'string' && parsed.sagePath.trim()
-          ? parsed.sagePath
-          : DEFAULT_SETTINGS.sagePath,
-      pythonPath:
-        typeof parsed.pythonPath === 'string' && parsed.pythonPath.trim()
-          ? parsed.pythonPath
-          : DEFAULT_SETTINGS.pythonPath,
-      macaulay2Path:
-        typeof parsed.macaulay2Path === 'string' && parsed.macaulay2Path.trim()
-          ? parsed.macaulay2Path
-          : DEFAULT_SETTINGS.macaulay2Path,
-      polymakePath:
-        typeof parsed.polymakePath === 'string' && parsed.polymakePath.trim()
-          ? parsed.polymakePath
-          : DEFAULT_SETTINGS.polymakePath,
-      juliaPath:
-        typeof parsed.juliaPath === 'string' && parsed.juliaPath.trim()
-          ? parsed.juliaPath
-          : DEFAULT_SETTINGS.juliaPath,
-      z3Path:
-        typeof parsed.z3Path === 'string' && parsed.z3Path.trim()
-          ? parsed.z3Path
-          : DEFAULT_SETTINGS.z3Path,
-      leanPath:
-        typeof parsed.leanPath === 'string' && parsed.leanPath.trim()
-          ? parsed.leanPath
-          : DEFAULT_SETTINGS.leanPath,
+      ...runtimePaths,
       latexPath:
         typeof parsed.latexPath === 'string' && parsed.latexPath.trim()
           ? parsed.latexPath

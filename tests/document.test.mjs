@@ -130,17 +130,19 @@ test('Macaulay2, Polymake, Oscar, and Z3 cells survive a save and load round-tri
     { id: 'p', kind: 'polymake', source: '$c = cube(3);' },
     { id: 'o', kind: 'oscar', source: 'using Oscar' },
     { id: 'z', kind: 'z3', source: '(check-sat)' },
+    { id: 'd', kind: 'dafny', source: 'method M() { }' },
   ];
   const saved = JSON.parse(JSON.stringify(serializeDocument(doc)));
   const parsed = parseDocument(JSON.stringify(saved));
   assert.deepEqual(
     parsed.cells.map((cell) => cell.kind),
-    ['macaulay2', 'polymake', 'oscar', 'z3'],
+    ['macaulay2', 'polymake', 'oscar', 'z3', 'dafny'],
   );
   assert.equal(parsed.cells[0].source, 'R = QQ[x,y]');
   assert.equal(parsed.cells[1].source, '$c = cube(3);');
   assert.equal(parsed.cells[2].source, 'using Oscar');
   assert.equal(parsed.cells[3].source, '(check-sat)');
+  assert.equal(parsed.cells[4].source, 'method M() { }');
 });
 
 test('parsing rejects files that exceed the size limits', () => {

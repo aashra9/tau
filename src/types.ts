@@ -8,7 +8,8 @@ export type CellKind =
   | 'polymake'
   | 'oscar'
   | 'z3'
-  | 'lean';
+  | 'lean'
+  | 'dafny';
 
 export type CellStatus = 'ok' | 'error' | 'running';
 
@@ -61,6 +62,7 @@ export interface ToolStatus {
   oscar: boolean;
   z3: boolean;
   lean: boolean;
+  dafny: boolean;
   mathlib: boolean;
   pdflatex: boolean;
   paths?: Record<string, string>;
@@ -75,6 +77,7 @@ export interface RuntimeSettings {
   juliaPath: string;
   z3Path: string;
   leanPath: string;
+  dafnyPath: string;
   latexPath: string;
   leanProject: string;
   timeoutSecs: number;

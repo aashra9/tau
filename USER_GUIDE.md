@@ -1,6 +1,6 @@
 # Tau User Guide
 
-Tau is a local-first mathematical workspace. A `.tau` document is a notebook of stacked cells — Markdown, LaTeX, SageMath, Python, Macaulay2, Polymake, Oscar, Z3, and Lean 4 — and executable cells run as local processes on your machine.
+Tau is a local-first mathematical workspace. A `.tau` document is a notebook of stacked cells — Markdown, LaTeX, SageMath, Python, Macaulay2, Polymake, Oscar, Z3, Dafny, and Lean 4 — and executable cells run as local processes on your machine.
 
 This guide covers installation, running the app, using the workspace, configuring runtimes, and troubleshooting.
 
@@ -25,6 +25,7 @@ Optional runtimes, depending on which cell types you use:
 - **Polymake** — provides the `polymake` command
 - **Julia + Oscar** — provides the `julia` command with the Oscar package
 - **Z3** — provides the `z3` command
+- **Dafny** — provides the `dafny` command
 - **Lean 4** — provides the `lean` command; use a Lake project for Mathlib
 - **LaTeX** — provides `pdflatex` (MacTeX installs it at `/Library/TeX/texbin/pdflatex`)
 
@@ -38,6 +39,7 @@ which sage
 which python3
 which julia
 which z3
+which dafny
 which lean
 which pdflatex
 ```
@@ -115,7 +117,7 @@ npm run build       # frontend production build
 2. Open **Settings** from the left pane (or click any runtime row).
 3. Set the executable paths for the runtimes you use. For Mathlib, also set the **Lean project directory** with the folder button or by typing the path. The line below the field shows whether Tau is in **Core Lean mode** or using a **Lake project**, and whether Mathlib was detected.
 4. Close Settings. The runtime rows in the left pane update automatically.
-5. Start from the **Start with** panel (proof sketch, calculation, ideal, polytope, script, notes), load the **Example notebook**, or type in the first cell. Then use **Run** for SageMath/Python/Macaulay2/Polymake/Oscar/Z3/Lean or **Compile** for LaTeX.
+5. Start from the **Start with** panel (proof sketch, calculation, ideal, polytope, script, notes), load the **Example notebook**, or type in the first cell. Then use **Run** for SageMath/Python/Macaulay2/Polymake/Oscar/Z3/Dafny/Lean or **Compile** for LaTeX.
 6. Save with **Save** or `⌘S`.
 
 Runtime settings are remembered on this device.
@@ -132,13 +134,13 @@ Tau uses a docked left pane and one broad notebook column:
 
 When the notebook is empty, a **Start with** panel offers six starter templates (proof sketch, calculation, ideal, polytope, script, notes) alongside quick actions for opening a file, adding a cell, or opening the command palette. In the desktop app it also lists your recently opened notebooks. A small first-run hint above the notebook summarizes the core gestures and can be dismissed.
 
-The cells in this build are **Text**, **Markdown**, **LaTeX**, **SageMath**, **Python**, **Macaulay2**, **Polymake**, **Oscar**, **Z3**, and **Lean 4**.
+The cells in this build are **Text**, **Markdown**, **LaTeX**, **SageMath**, **Python**, **Macaulay2**, **Polymake**, **Oscar**, **Z3**, **Dafny**, and **Lean 4**.
 
 ### Notebook cells
 
 Every cell is always visible and editable in the single main pane. Cells are shown in document order with a number (`#1`, `#2`, …); the cell you last interacted with is highlighted, and the left-pane outline marks it too.
 
-- **Run** appears on SageMath, Python, Macaulay2, Polymake, Oscar, Z3, and Lean 4 cells. While a cell is running, the same button becomes **Cancel**, which stops that subprocess immediately. A status chip shows Running, OK, or Error, plus the last run time. If you edit a cell after running it, a **Changed** chip appears instead.
+- **Run** appears on SageMath, Python, Macaulay2, Polymake, Oscar, Z3, Dafny, and Lean 4 cells. While a cell is running, the same button becomes **Cancel**, which stops that subprocess immediately. A status chip shows Running, OK, or Error, plus the last run time. If you edit a cell after running it, a **Changed** chip appears instead.
 - **Run all** in the top bar executes every executable cell in document order; **Stop all** cancels the current cell and stops the queue. The `…` menu also offers Run from here and Run above. When any cell has changed since its last run, the status bar shows a **Run changed** action and the palette gains **Run changed cells**.
 - If a cell fails, a **Settings** button appears next to its status and opens the matching settings tab (Lean, LaTeX, or runtimes).
 - **Compile** appears on LaTeX cells and compiles just that cell.
@@ -307,6 +309,20 @@ Z3 cells run with the configured `z3` executable and contain SMT-LIB2:
 
 Click **Run** or press `⇧↵` (or `⌘↵`). Z3 runs in a persistent solver session: declarations and assertions from earlier cells carry over, and each run appends to the same solver. Use **Restart code session** to start from a fresh solver. Re-running a cell that declares the same constant reports an “already declared” error; put `(reset)` in a cell to clear the solver yourself.
 
+### Dafny cells
+
+Dafny cells run with the configured `dafny` executable:
+
+```dafny
+method Inc(x: int) returns (y: int)
+  ensures y == x + 1
+{
+  y := x + 1;
+}
+```
+
+Click **Run** or press `⇧↵` (or `⌘↵`). Tau writes the source to a temporary `.dfy` file and runs `dafny verify <file>`. Earlier successful, unchanged Dafny cells are prepended as context, so declarations and lemmas carry forward. Each run is a fresh verification (Dafny has no persistent session).
+
 ### Lean 4 cells
 
 Write a Lean file body. The built-in cell uses core Lean so it runs without Mathlib:
@@ -368,6 +384,7 @@ Open Settings from **Runtime settings** in the left pane.
 | **Julia (Oscar) executable** | `julia` command or full path | `julia`, `/opt/homebrew/bin/julia`, `~/.juliaup/bin/julia` |
 | **Z3 executable** | `z3` command or full path | `z3`, `/opt/homebrew/bin/z3` |
 | **Lean executable** | `lean` command or full path | `lean`, `/Users/you/.elan/bin/lean` |
+| **Dafny executable** | `dafny` command or full path | `dafny`, `/opt/homebrew/bin/dafny` |
 | **Lean project directory** | Optional Lake project directory | `/Users/you/mathlib-project` |
 | **LaTeX engine** | `pdflatex` command or full path | `pdflatex`, `/Library/TeX/texbin/pdflatex` |
 | **Execution timeout** | Seconds before a subprocess is stopped | `120` default, `3600` maximum |
@@ -393,7 +410,7 @@ Because Tau is launched as a desktop app, it may not inherit your shell's `PATH`
 | `⌘S` | Save notebook |
 | `⌘O` | Open notebook |
 | `⌘P` | Print / Save as PDF |
-| `⇧↵` / `⌘↵` | Run the focused SageMath/Python/Macaulay2/Polymake/Oscar/Z3/Lean cell, or compile the focused LaTeX cell |
+| `⇧↵` / `⌘↵` | Run the focused SageMath/Python/Macaulay2/Polymake/Oscar/Z3/Dafny/Lean cell, or compile the focused LaTeX cell |
 | `Tab` / `⇧Tab` | Indent or outdent in the editor |
 | `⌘B` / `⌘I` | Bold or italic in a Markdown cell |
 | `⌘Z` | Undo the last structural change (outside a text editor) |
@@ -561,12 +578,12 @@ The file's JSON must contain `"format": "tau"`. A plain `.json` file is not auto
 
 ## 11. Security
 
-Tau executes SageMath, Python, Macaulay2, Polymake, Oscar, Z3, and Lean with your current OS user permissions. It is **not** a sandbox.
+Tau executes SageMath, Python, Macaulay2, Polymake, Oscar, Z3, Dafny, and Lean with your current OS user permissions. It is **not** a sandbox.
 
 - Opened notebooks start untrusted; only run code after you choose **Trust notebook**.
 - Treat executable cells like terminal commands.
 - Only open and run `.tau` documents you trust.
-- Do not run untrusted Sage, Python, Macaulay2, Polymake, Oscar, Z3, or Lean source.
+- Do not run untrusted Sage, Python, Macaulay2, Polymake, Oscar, Z3, Dafny, or Lean source.
 - Review a document before pressing **Run**.
 - Be especially careful with Lean project directories, since `lake env` runs commands from that project.
 - **Restricted mode** (Settings → Advanced, macOS) blocks network access for code cells, but does not restrict file access. It is a best-effort guard, not a sandbox.
@@ -577,6 +594,6 @@ Tau executes SageMath, Python, Macaulay2, Polymake, Oscar, Z3, and Lean with you
 
 - LaTeX export only includes LaTeX cells.
 - The Markdown/LaTeX preview is a small subset, not a full renderer.
-- Every executable runtime keeps a persistent session per notebook: SageMath, Python, Macaulay2, Polymake, Oscar, and Z3 through their own interpreters, and Lean 4 through its language server. Sessions reset on new/open, timeout, cancel, or **Restart code session**.
+- Every executable runtime except Dafny keeps a persistent session per notebook: SageMath, Python, Macaulay2, Polymake, Oscar, and Z3 through their own interpreters, and Lean 4 through its language server. Dafny reuses earlier successful cells as context. Sessions reset on new/open, timeout, cancel, or **Restart code session**.
 - Restricted mode limits network access only; it is not a filesystem sandbox.
 - Settings are per-device, not stored in the document.

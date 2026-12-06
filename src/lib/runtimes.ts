@@ -8,7 +8,8 @@ export type RuntimeExecutableSetting =
   | 'polymakePath'
   | 'juliaPath'
   | 'z3Path'
-  | 'leanPath';
+  | 'leanPath'
+  | 'dafnyPath';
 
 /** One runnable cell type and everything the UI needs to know about it. */
 export interface RuntimeDescriptor {
@@ -24,9 +25,9 @@ export interface RuntimeDescriptor {
   /** Executable used when the setting is unset. */
   executableDefault: string;
   /** Backend session name used by per-runtime restarts. */
-  session: string;
+  session?: string;
   /** `ToolStatus` flag that reports whether this runtime is installed. */
-  tool: 'sage' | 'python' | 'macaulay2' | 'polymake' | 'oscar' | 'z3' | 'lean';
+  tool: 'sage' | 'python' | 'macaulay2' | 'polymake' | 'oscar' | 'z3' | 'lean' | 'dafny';
   /** Shared-context group for stale markers (Python and Sage share one). */
   staleGroup: string;
   /** Markdown export fence language and metadata label. */
@@ -173,6 +174,24 @@ export const RUNTIMES: readonly RuntimeDescriptor[] = [
     settingsLabel: 'Lean executable',
     settingsPlaceholder: '/Users/you/.elan/bin/lean',
     toolLabel: 'Lean',
+  },
+  {
+    kind: 'dafny',
+    label: 'Dafny',
+    editorLabel: 'Dafny',
+    defaultSource:
+      'method Abs(x: int) returns (y: int)\n  ensures y >= 0\n  ensures x < 0 ==> y == -x\n  ensures x >= 0 ==> y == x\n{\n  if x < 0 { y := -x; } else { y := x; }\n}',
+    executableSetting: 'dafnyPath',
+    executableDefault: 'dafny',
+    tool: 'dafny',
+    staleGroup: 'dafny',
+    fence: 'dafny',
+    meta: 'Dafny',
+    description: 'Verify Dafny programs locally',
+    keywords: 'verification formal proof',
+    settingsLabel: 'Dafny executable',
+    settingsPlaceholder: '/opt/homebrew/bin/dafny',
+    toolLabel: 'Dafny',
   },
 ];
 

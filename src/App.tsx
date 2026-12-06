@@ -70,6 +70,7 @@ import {
 import { trimHistory } from './lib/history';
 import { STORAGE_KEYS } from './lib/storageKeys';
 import { mergeLeanSources, remapLeanOutput } from './lib/leanContext';
+import { mergeScriptSources, remapScriptOutput } from './lib/scriptContext';
 import {
   addRecentDocument,
   loadRecentDocuments,
@@ -104,9 +105,9 @@ const IN_TAURI = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in windo
 /** Which backend session each executable cell kind uses. */
 const SESSION_RUNTIMES: Partial<Record<CellKind, { runtime: string; label: string }>> =
   Object.fromEntries(
-    RUNTIMES.map((runtime) => [
+    RUNTIMES.filter((runtime) => runtime.session).map((runtime) => [
       runtime.kind,
-      { runtime: runtime.session, label: runtime.label },
+      { runtime: runtime.session as string, label: runtime.label },
     ]),
   );
 
@@ -160,6 +161,7 @@ export default function App() {
     oscar: false,
     z3: false,
     lean: false,
+    dafny: false,
     mathlib: false,
     pdflatex: false,
   });
@@ -494,6 +496,7 @@ export default function App() {
         julia: settings.juliaPath,
         z3: settings.z3Path,
         lean: settings.leanPath,
+        dafny: settings.dafnyPath,
         leanProject: settings.leanProject,
         pdflatex: settings.latexPath,
       })
@@ -507,6 +510,7 @@ export default function App() {
             oscar: false,
             z3: false,
             lean: false,
+            dafny: false,
             mathlib: false,
             pdflatex: false,
           }),
@@ -521,6 +525,7 @@ export default function App() {
     settings.juliaPath,
     settings.z3Path,
     settings.leanPath,
+    settings.dafnyPath,
     settings.leanProject,
     settings.latexPath,
   ]);
@@ -665,6 +670,8 @@ export default function App() {
 
         let result: RunResult;
         let contextInfo: {
+          label: string;
+          verb: string;
           included: number;
           truncated: boolean;
         } | null = null;
@@ -739,6 +746,42 @@ export default function App() {
             session,
             restricted: settings.restrictedNetwork,
           });
+        } else if (cell.kind === 'dafny') {
+          const cells = docRef.current.cells;
+          const position = cells.findIndex((entry) => entry.id === cell.id);
+          const previous: string[] = [];
+          let contextTruncated = false;
+          for (const entry of cells.slice(0, Math.max(position, 0))) {
+            if (entry.kind !== 'dafny' || !entry.source.trim()) continue;
+            const usable =
+              entry.status === 'ok' && runSourcesRef.current[entry.id] === entry.source;
+            if (!usable) {
+              contextTruncated = true;
+              break;
+            }
+            previous.push(entry.source);
+          }
+          const merged = mergeScriptSources(previous, cell.source);
+          if (merged.included > 0 || contextTruncated) {
+            contextInfo = {
+              label: 'Dafny',
+              verb: 'verified',
+              included: merged.included,
+              truncated: contextTruncated,
+            };
+          }
+          result = await invoke<RunResult>('run_dafny', {
+            code: merged.code,
+            executable: settings.dafnyPath,
+            timeoutSecs: settings.timeoutSecs,
+            runId,
+            restricted: settings.restrictedNetwork,
+          });
+          result = {
+            ...result,
+            stdout: remapScriptOutput(result.stdout, merged.offset),
+            stderr: remapScriptOutput(result.stderr, merged.offset),
+          };
         } else {
           const cells = docRef.current.cells;
           const position = cells.findIndex((entry) => entry.id === cell.id);
@@ -756,7 +799,12 @@ export default function App() {
           }
           const merged = mergeLeanSources(previous, cell.source);
           if (merged.included > 0 || contextTruncated) {
-            contextInfo = { included: merged.included, truncated: contextTruncated };
+            contextInfo = {
+              label: 'Lean',
+              verb: 'compiled',
+              included: merged.included,
+              truncated: contextTruncated,
+            };
           }
           result = await invoke<RunResult>('run_lean', {
             code: merged.code,
@@ -797,7 +845,7 @@ export default function App() {
               ? `Execution stopped after ${settings.timeoutSecs}s`
               : result.success
                 ? contextInfo
-                  ? `Lean compiled with ${contextInfo.included} earlier ${
+                  ? `${contextInfo.label} ${contextInfo.verb} with ${contextInfo.included} earlier ${
                       contextInfo.included === 1 ? 'cell' : 'cells'
                     } as context${contextInfo.truncated ? ' (stopped at an earlier changed cell)' : ''}`
                   : 'Execution completed'
@@ -1324,6 +1372,8 @@ export default function App() {
         missing.push('Oscar');
       if (parsed.cells.some((cell) => cell.kind === 'z3') && !tools.z3) missing.push('Z3');
       if (parsed.cells.some((cell) => cell.kind === 'lean') && !tools.lean) missing.push('Lean');
+      if (parsed.cells.some((cell) => cell.kind === 'dafny') && !tools.dafny)
+        missing.push('Dafny');
       if (parsed.cells.some((cell) => cell.kind === 'latex') && !tools.pdflatex)
         missing.push('LaTeX');
       setNotice(
@@ -1730,6 +1780,7 @@ export default function App() {
         julia: settings.juliaPath,
         z3: settings.z3Path,
         lean: settings.leanPath,
+        dafny: settings.dafnyPath,
         leanProject: settings.leanProject,
         pdflatex: settings.latexPath,
       });
@@ -1941,6 +1992,7 @@ export default function App() {
     ['Oscar', tools.oscar],
     ['Z3', tools.z3],
     ['Lean 4', tools.lean],
+    ['Dafny', tools.dafny],
     ['LaTeX', tools.pdflatex],
   ] as const;
   const sessionRuntimes = useMemo(() => {
@@ -1969,16 +2021,7 @@ export default function App() {
     () => new Set(staleCellIds(doc.cells, runSources)),
     [doc.cells, runSources],
   );
-  const hasCodeCells = doc.cells.some(
-    (cell) =>
-      cell.kind === 'python' ||
-      cell.kind === 'sage' ||
-      cell.kind === 'macaulay2' ||
-      cell.kind === 'polymake' ||
-      cell.kind === 'oscar' ||
-      cell.kind === 'z3' ||
-      cell.kind === 'lean',
-  );
+  const hasCodeCells = doc.cells.some((cell) => SESSION_RUNTIMES[cell.kind] !== undefined);
   const failedCell = doc.cells.find(
     (cell) => cell.status === 'error' && !busyCells.has(cell.id),
   );
@@ -2092,6 +2135,7 @@ export default function App() {
           runtime('Oscar', tools.oscar, settings.juliaPath, tools.versions?.oscar),
           runtime('Z3', tools.z3, settings.z3Path, tools.versions?.z3),
           runtime('Lean', tools.lean, settings.leanPath, tools.versions?.lean),
+          runtime('Dafny', tools.dafny, settings.dafnyPath, tools.versions?.dafny),
           runtime('LaTeX', tools.pdflatex, settings.latexPath, tools.versions?.pdflatex),
           `Mathlib project: ${tools.mathlib ? 'detected' : 'not detected'}`,
           `Last notice: ${notice.message}`,

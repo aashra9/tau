@@ -1,6 +1,6 @@
 # Tau — local mathematical workspace (MVP)
 
-Tau is a Tauri + React desktop prototype for `.tau` notebooks containing Markdown, LaTeX, SageMath, Python, Macaulay2, Polymake, Oscar, Z3, and Lean 4 cells. Cells are stacked and edited in one main pane. SageMath, Python, Macaulay2, Polymake, Oscar, Z3, and Lean execute as local subprocesses; no hosted service or API is used.
+Tau is a Tauri + React desktop prototype for `.tau` notebooks containing Markdown, LaTeX, SageMath, Python, Macaulay2, Polymake, Oscar, Z3, Dafny, and Lean 4 cells. Cells are stacked and edited in one main pane. SageMath, Python, Macaulay2, Polymake, Oscar, Z3, Dafny, and Lean execute as local subprocesses; no hosted service or API is used.
 
 **New to Tau? Read the [User Guide](USER_GUIDE.md)** for a full walkthrough of the workspace, settings, shortcuts, runtimes, and troubleshooting.
 
@@ -16,6 +16,7 @@ Tau is a Tauri + React desktop prototype for `.tau` notebooks containing Markdow
 - Polymake (`polymake` on PATH, or configure its full path in Settings)
 - Julia with Oscar (`julia` on PATH with the Oscar package installed)
 - Z3 (`z3` on PATH, or configure its full path in Settings)
+- Dafny (`dafny` on PATH, or configure its full path in Settings)
 - Lean 4 (`lean` on PATH, or configure its full path in Settings)
 - A LaTeX distribution providing `pdflatex` (optional)
 
@@ -54,8 +55,8 @@ npm run test:lib    # Pure TypeScript helpers (needs Node 22.6+ for type strippi
 
 - **Notebook layout**: a dockable left pane holds the **Add cell** button, runtime status, a filterable cell outline, and view/workspace actions. The pane can be collapsed to an icon rail or resized by dragging its edge; the notebook takes the remaining width. Cells are reordered by dragging the grip handle.
 - **Starters and empty states**: an empty notebook offers starter templates (proof sketch, calculation, ideal, polytope, script, notes), plus quick actions to open a file, add a cell, or open the command palette. On the desktop app, recently opened notebooks are listed underneath for one-click reopening. A dismissible first-run hint points at the essential gestures.
-- **Add cell picker**: one button opens a searchable chooser for Text, Markdown, LaTeX, SageMath, Python, Macaulay2, Polymake, Oscar, Z3, or Lean 4. Hover between cells to insert at that exact position.
-- **Compact cells**: source and output controls live in the cell header. The cell type is a dropdown in the header, so a cell can be switched between Text, Markdown, LaTeX, SageMath, Python, Macaulay2, Polymake, Oscar, Z3, and Lean 4 in place. Hiding the source merges the cell directly into its preview, and hiding output leaves a small `OUTPUT` chip in the header. Click a cell header to collapse it, and the collapsed state is remembered. Markdown and LaTeX cells can switch between side-by-side and stacked editor/preview panes.
+- **Add cell picker**: one button opens a searchable chooser for Text, Markdown, LaTeX, SageMath, Python, Macaulay2, Polymake, Oscar, Z3, Dafny, or Lean 4. Hover between cells to insert at that exact position.
+- **Compact cells**: source and output controls live in the cell header. The cell type is a dropdown in the header, so a cell can be switched between Text, Markdown, LaTeX, SageMath, Python, Macaulay2, Polymake, Oscar, Z3, Dafny, and Lean 4 in place. Hiding the source merges the cell directly into its preview, and hiding output leaves a small `OUTPUT` chip in the header. Click a cell header to collapse it, and the collapsed state is remembered. Markdown and LaTeX cells can switch between side-by-side and stacked editor/preview panes.
 - **Cell options**: the `…` menu can run from here or above, duplicate a cell, copy its source, output, or the cell as Markdown, clear output, or delete it.
 - **Command palette and search**: `⌘K` opens a searchable command list with recent commands, grouped sections, icons, and match highlighting; `⌘F` finds text across sources and outputs, with a contextual result list and next/previous navigation (`↵` / `⇧↵` or `⌘G` / `⇧⌘G`). The palette also exports the notebook as Markdown or opens the print dialog.
 - **Shortcut sheet**: press `?` (or `⌘/`) for the full keyboard reference.
@@ -64,10 +65,10 @@ npm run test:lib    # Pure TypeScript helpers (needs Node 22.6+ for type strippi
 - **Open / Save** use native macOS file dialogs. Documents are written as UTF-8 JSON with the `.tau` extension. Recently opened or saved notebooks are remembered for quick reopening from the starter panel.
 - **Undo / redo**: structural edits (add, delete, duplicate, reorder, clear output) can be undone with the toolbar buttons or `⌘Z` / `⇧⌘Z`. Text editing keeps the editor's native undo.
 - **Draft recovery**: unsaved edits are autosaved locally and offered back after a crash or restart.
-- **Run controls**: each executable cell can be run or cancelled, and **Run all** executes every SageMath, Python, Macaulay2, Polymake, Oscar, Z3, and Lean cell in order with a **Stop all** action. The `…` menu can also **Run from here** or **Run above**. A status chip shows Running, OK, or Error with the last execution time, and an errored cell offers a **Settings** shortcut. A **Changed** chip marks a cell whose source was edited since its last run; the status bar and command palette then offer **Run changed cells**. The running count in the status bar jumps to a running cell.
+- **Run controls**: each executable cell can be run or cancelled, and **Run all** executes every SageMath, Python, Macaulay2, Polymake, Oscar, Z3, Dafny, and Lean cell in order with a **Stop all** action. The `…` menu can also **Run from here** or **Run above**. A status chip shows Running, OK, or Error with the last execution time, and an errored cell offers a **Settings** shortcut. A **Changed** chip marks a cell whose source was edited since its last run; the status bar and command palette then offer **Run changed cells**. The running count in the status bar jumps to a running cell.
 - **Runtime settings** (executable paths, Lean project directory, timeout, value display) are remembered on this device via local storage.
 - **Keyboard shortcuts**: `⌘S` save, `⌘O` open, `⌘P` print, `⌘K` commands, `⌘F` find, `⌘G`/`⇧⌘G` next/previous match, `?` shortcut sheet, `⇧↵` (or `⌘↵`) run or compile the focused cell, `Tab`/`⇧Tab` indent, `⌘B`/`⌘I` bold/italic in Markdown, `⌥⌘↑/↓` move the focused cell, `⌥⌘J/K` focus the next/previous cell, `⇧⌘D` duplicate.
-- **Timeouts**: every SageMath, Python, Macaulay2, Polymake, Oscar, Z3, Lean, and LaTeX subprocess is stopped after the configured timeout (120 seconds by default) so a runaway cell cannot hang the app.
+- **Timeouts**: every SageMath, Python, Macaulay2, Polymake, Oscar, Z3, Dafny, Lean, and LaTeX subprocess is stopped after the configured timeout (120 seconds by default) so a runaway cell cannot hang the app.
 - **LaTeX**: the live preview renders basic inline and display math. Each LaTeX cell can be compiled individually, or use `Compile PDF` in the notebook header to compile all LaTeX cells into one PDF with an **Open PDF** action.
 - **Markdown**: the preview renders headings, paragraphs, lists, blockquotes, fenced code, emphasis, inline code, and inline math. Raw HTML is never injected. Lists and blockquotes continue on `Enter`, and brackets and quotes pair while typing.
 - **Outputs**: each executable cell has its own output panel with copy, wrap, and expand controls. Long output collapses to a preview with a **Show all** action; the wrap choice is remembered. Lean diagnostics can be jumped to or copied individually.
@@ -124,6 +125,10 @@ Z3 cells use the default executable `z3`. If it is not on the app's PATH, set th
 
 Use **Restart code session** to start from a fresh solver. Because the solver persists, re-running a cell that declares the same constant reports an “already declared” error; put `(reset)` in a cell to clear the solver yourself.
 
+## Dafny
+
+Dafny cells use the default executable `dafny`. If it is not on the app's PATH, set the full executable path in Settings (for example `/opt/homebrew/bin/dafny`). Each run writes the cell to a temporary `.dfy` file and runs `dafny verify <file>`. Earlier successful, unchanged Dafny cells are prepended as context, so declarations and lemmas carry forward. Dafny has no persistent session; each run is a fresh verification.
+
 ## `.tau` document format
 
 A `.tau` file is UTF-8 JSON:
@@ -142,6 +147,7 @@ A `.tau` file is UTF-8 JSON:
     {"id": "c6", "kind": "polymake", "source": "$c = cube(3);\nprint $c->F_VECTOR;"},
     {"id": "c7", "kind": "oscar", "source": "using Oscar\nR, (x, y) = polynomial_ring(QQ, [\"x\", \"y\"])"},
     {"id": "c8", "kind": "z3", "source": "(declare-const x Int)\n(assert (> x 3))\n(check-sat)"},
+    {"id": "c9", "kind": "dafny", "source": "method M(x: int) returns (y: int)\n  ensures y == x\n{\n  y := x;\n}"},
     {"id": "c9", "kind": "lean", "source": "example : 2 + 2 = 4 := by norm_num"}
   ]
 }
@@ -151,10 +157,10 @@ When opening a file, Tau repairs recoverable issues (missing titles/ids, unknown
 
 ## Current MVP limitations
 
-- This is an initial prototype, not a production-safe code sandbox. SageMath, Python, Macaulay2, Polymake, Oscar, Z3, and Lean cells execute with the current user's OS permissions. Only run code you trust.
+- This is an initial prototype, not a production-safe code sandbox. SageMath, Python, Macaulay2, Polymake, Oscar, Z3, Dafny, and Lean cells execute with the current user's OS permissions. Only run code you trust.
 - LaTeX export compiles only LaTeX cells; Markdown and code cells are not yet incorporated into the PDF.
 - The live preview supports a deliberately small LaTeX/Markdown subset. It is not a full renderer.
-- Every executable runtime keeps a persistent session per notebook: SageMath, Python, Macaulay2, Polymake, Oscar, and Z3 through their own interpreters, and Lean 4 through its language server (which keeps imports loaded). Sessions are cleared when you open or create a notebook, after a timeout or cancel, and via **Restart code session** in the palette.
+- Every executable runtime except Dafny keeps a persistent session per notebook: SageMath, Python, Macaulay2, Polymake, Oscar, and Z3 through their own interpreters, and Lean 4 through its language server (which keeps imports loaded). Dafny reuses earlier successful cells as context. Sessions are cleared when you open or create a notebook, after a timeout or cancel, and via **Restart code session** in the palette.
 
 ## Runtime strategy
 
