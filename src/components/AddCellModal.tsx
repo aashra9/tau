@@ -22,6 +22,8 @@ const OPTIONS: ReadonlyArray<{ kind: CellKind; description: string; keywords: st
   { kind: 'python', description: 'Run Python 3 locally', keywords: 'py code' },
   { kind: 'macaulay2', description: 'Run Macaulay2 locally', keywords: 'm2 algebra ideal groebner' },
   { kind: 'polymake', description: 'Run Polymake locally', keywords: 'polytope combinatorics perl' },
+  { kind: 'oscar', description: 'Run Oscar (Julia) locally', keywords: 'julia cas algebra' },
+  { kind: 'z3', description: 'Solve SMT-LIB2 with Z3 locally', keywords: 'smt solver theorem prover' },
   { kind: 'lean', description: 'Check Lean 4 proofs locally', keywords: 'proof theorem' },
 ];
 

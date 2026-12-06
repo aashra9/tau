@@ -9,6 +9,8 @@ export function isRunnableCell(cell: Cell): boolean {
     cell.kind === 'python' ||
     cell.kind === 'macaulay2' ||
     cell.kind === 'polymake' ||
+    cell.kind === 'oscar' ||
+    cell.kind === 'z3' ||
     cell.kind === 'lean'
   );
 }
@@ -70,7 +72,7 @@ export function staleCellIds(
   cells: readonly Cell[],
   runSources: Readonly<Record<string, string>>,
 ): string[] {
-  type Group = 'code' | 'macaulay2' | 'polymake' | 'lean';
+  type Group = 'code' | 'macaulay2' | 'polymake' | 'oscar' | 'z3' | 'lean';
   const group = (cell: Cell): Group | null => {
     switch (cell.kind) {
       case 'python':
@@ -80,6 +82,10 @@ export function staleCellIds(
         return 'macaulay2';
       case 'polymake':
         return 'polymake';
+      case 'oscar':
+        return 'oscar';
+      case 'z3':
+        return 'z3';
       case 'lean':
         return 'lean';
       default:
@@ -92,6 +98,8 @@ export function staleCellIds(
     code: false,
     macaulay2: false,
     polymake: false,
+    oscar: false,
+    z3: false,
     lean: false,
   };
 

@@ -126,6 +126,27 @@ function baseName(path: string): string {
   return path.split(/[\\/]/).pop() || path;
 }
 
+/** One-shot script runtimes: each run is a fresh process with prepended context. */
+type ScriptRuntimeKind = 'macaulay2' | 'polymake' | 'oscar' | 'z3';
+
+const SCRIPT_RUNTIMES: Record<
+  ScriptRuntimeKind,
+  {
+    command: string;
+    label: string;
+    pathSetting: 'macaulay2Path' | 'polymakePath' | 'juliaPath' | 'z3Path';
+  }
+> = {
+  macaulay2: { command: 'run_macaulay2', label: 'Macaulay2', pathSetting: 'macaulay2Path' },
+  polymake: { command: 'run_polymake', label: 'Polymake', pathSetting: 'polymakePath' },
+  oscar: { command: 'run_oscar', label: 'Oscar', pathSetting: 'juliaPath' },
+  z3: { command: 'run_z3', label: 'Z3', pathSetting: 'z3Path' },
+};
+
+function isScriptRuntime(kind: CellKind): kind is ScriptRuntimeKind {
+  return kind in SCRIPT_RUNTIMES;
+}
+
 export default function App() {
   const [doc, setDoc] = useState<TauDocument>(createBlankDocument);
   const [busyCells, setBusyCells] = useState<ReadonlySet<string>>(() => new Set());
@@ -148,6 +169,8 @@ export default function App() {
     python: false,
     macaulay2: false,
     polymake: false,
+    oscar: false,
+    z3: false,
     lean: false,
     mathlib: false,
     pdflatex: false,
@@ -480,6 +503,8 @@ export default function App() {
         python: settings.pythonPath,
         macaulay2: settings.macaulay2Path,
         polymake: settings.polymakePath,
+        julia: settings.juliaPath,
+        z3: settings.z3Path,
         lean: settings.leanPath,
         leanProject: settings.leanProject,
         pdflatex: settings.latexPath,
@@ -491,6 +516,8 @@ export default function App() {
             python: false,
             macaulay2: false,
             polymake: false,
+            oscar: false,
+            z3: false,
             lean: false,
             mathlib: false,
             pdflatex: false,
@@ -503,6 +530,8 @@ export default function App() {
     settings.pythonPath,
     settings.macaulay2Path,
     settings.polymakePath,
+    settings.juliaPath,
+    settings.z3Path,
     settings.leanPath,
     settings.leanProject,
     settings.latexPath,
@@ -648,7 +677,7 @@ export default function App() {
 
         let result: RunResult;
         let contextInfo: {
-          kind: 'lean' | 'macaulay2' | 'polymake';
+          kind: 'lean' | ScriptRuntimeKind;
           included: number;
           truncated: boolean;
         } | null = null;
@@ -685,7 +714,8 @@ export default function App() {
             session,
             restricted: settings.restrictedNetwork,
           });
-        } else if (cell.kind === 'macaulay2' || cell.kind === 'polymake') {
+        } else if (isScriptRuntime(cell.kind)) {
+          const runtime = SCRIPT_RUNTIMES[cell.kind];
           const cells = docRef.current.cells;
           const position = cells.findIndex((entry) => entry.id === cell.id);
           const previous: string[] = [];
@@ -708,17 +738,13 @@ export default function App() {
               truncated: contextTruncated,
             };
           }
-          result = await invoke<RunResult>(
-            cell.kind === 'macaulay2' ? 'run_macaulay2' : 'run_polymake',
-            {
-              code: merged.code,
-              executable:
-                cell.kind === 'macaulay2' ? settings.macaulay2Path : settings.polymakePath,
-              timeoutSecs: settings.timeoutSecs,
-              runId,
-              restricted: settings.restrictedNetwork,
-            },
-          );
+          result = await invoke<RunResult>(runtime.command, {
+            code: merged.code,
+            executable: settings[runtime.pathSetting],
+            timeoutSecs: settings.timeoutSecs,
+            runId,
+            restricted: settings.restrictedNetwork,
+          });
           result = {
             ...result,
             stdout: remapScriptOutput(result.stdout, merged.offset),
@@ -781,7 +807,7 @@ export default function App() {
               ? `Execution stopped after ${settings.timeoutSecs}s`
               : result.success
                 ? contextInfo
-                  ? `${contextInfo.kind === 'lean' ? 'Lean' : contextInfo.kind === 'macaulay2' ? 'Macaulay2' : 'Polymake'} ${
+                  ? `${contextInfo.kind === 'lean' ? 'Lean' : SCRIPT_RUNTIMES[contextInfo.kind].label} ${
                       contextInfo.kind === 'lean' ? 'compiled' : 'ran'
                     } with ${contextInfo.included} earlier ${
                       contextInfo.included === 1 ? 'cell' : 'cells'
@@ -1306,6 +1332,9 @@ export default function App() {
         missing.push('Macaulay2');
       if (parsed.cells.some((cell) => cell.kind === 'polymake') && !tools.polymake)
         missing.push('Polymake');
+      if (parsed.cells.some((cell) => cell.kind === 'oscar') && !tools.oscar)
+        missing.push('Oscar');
+      if (parsed.cells.some((cell) => cell.kind === 'z3') && !tools.z3) missing.push('Z3');
       if (parsed.cells.some((cell) => cell.kind === 'lean') && !tools.lean) missing.push('Lean');
       if (parsed.cells.some((cell) => cell.kind === 'latex') && !tools.pdflatex)
         missing.push('LaTeX');
@@ -1679,6 +1708,8 @@ export default function App() {
         python: settings.pythonPath,
         macaulay2: settings.macaulay2Path,
         polymake: settings.polymakePath,
+        julia: settings.juliaPath,
+        z3: settings.z3Path,
         lean: settings.leanPath,
         leanProject: settings.leanProject,
         pdflatex: settings.latexPath,
@@ -1888,6 +1919,8 @@ export default function App() {
     ['Python', tools.python],
     ['Macaulay2', tools.macaulay2],
     ['Polymake', tools.polymake],
+    ['Oscar', tools.oscar],
+    ['Z3', tools.z3],
     ['Lean 4', tools.lean],
     ['LaTeX', tools.pdflatex],
   ] as const;
@@ -2012,6 +2045,8 @@ export default function App() {
           runtime('Python', tools.python, settings.pythonPath, tools.versions?.python),
           runtime('Macaulay2', tools.macaulay2, settings.macaulay2Path, tools.versions?.macaulay2),
           runtime('Polymake', tools.polymake, settings.polymakePath, tools.versions?.polymake),
+          runtime('Oscar', tools.oscar, settings.juliaPath, tools.versions?.oscar),
+          runtime('Z3', tools.z3, settings.z3Path, tools.versions?.z3),
           runtime('Lean', tools.lean, settings.leanPath, tools.versions?.lean),
           runtime('LaTeX', tools.pdflatex, settings.latexPath, tools.versions?.pdflatex),
           `Mathlib project: ${tools.mathlib ? 'detected' : 'not detected'}`,

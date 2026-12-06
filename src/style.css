@@ -97,6 +97,10 @@
   --icon-macaulay2-fg: #dca6c4;
   --icon-polymake-bg: #33302a;
   --icon-polymake-fg: #d3bd8a;
+  --icon-oscar-bg: #332a3e;
+  --icon-oscar-fg: #c7a6ec;
+  --icon-z3-bg: #2c3331;
+  --icon-z3-fg: #9ec7b8;
   --icon-lean-bg: #2c3342;
   --icon-lean-fg: #9db7e8;
   --icon-python-bg: #26343a;
@@ -205,6 +209,10 @@
   --icon-macaulay2-fg: #8a3d63;
   --icon-polymake-bg: #efe7d2;
   --icon-polymake-fg: #7a6528;
+  --icon-oscar-bg: #e8ddf5;
+  --icon-oscar-fg: #6a3f9e;
+  --icon-z3-bg: #dcebe5;
+  --icon-z3-fg: #2f6a58;
   --icon-lean-bg: #dde5f5;
   --icon-lean-fg: #3f5d99;
   --icon-python-bg: #d8e9ef;
@@ -390,6 +398,14 @@ body {
 .kind-icon.polymake {
   background: var(--icon-polymake-bg);
   color: var(--icon-polymake-fg);
+}
+.kind-icon.oscar {
+  background: var(--icon-oscar-bg);
+  color: var(--icon-oscar-fg);
+}
+.kind-icon.z3 {
+  background: var(--icon-z3-bg);
+  color: var(--icon-z3-fg);
 }
 .kind-icon.lean {
   background: var(--icon-lean-bg);
@@ -1940,6 +1956,12 @@ a:focus-visible {
 }
 :is(.notebook-cell, .outline-entry).kind-polymake {
   --kind-accent: var(--icon-polymake-fg);
+}
+:is(.notebook-cell, .outline-entry).kind-oscar {
+  --kind-accent: var(--icon-oscar-fg);
+}
+:is(.notebook-cell, .outline-entry).kind-z3 {
+  --kind-accent: var(--icon-z3-fg);
 }
 :is(.notebook-cell, .outline-entry).kind-python {
   --kind-accent: var(--icon-python-fg);

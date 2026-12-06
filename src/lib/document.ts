@@ -9,6 +9,8 @@ export const CELL_KINDS: readonly CellKind[] = [
   'python',
   'macaulay2',
   'polymake',
+  'oscar',
+  'z3',
   'lean',
 ];
 
@@ -20,6 +22,8 @@ export const CELL_LABELS: Record<CellKind, string> = {
   python: 'Python',
   macaulay2: 'Macaulay2',
   polymake: 'Polymake',
+  oscar: 'Oscar',
+  z3: 'Z3',
   lean: 'Lean 4',
 };
 
@@ -31,6 +35,8 @@ const CELL_EDITOR_LABELS: Record<CellKind, string> = {
   python: 'Python 3',
   macaulay2: 'Macaulay2',
   polymake: 'Polymake',
+  oscar: 'Oscar · Julia',
+  z3: 'Z3 · SMT-LIB2',
   lean: 'Lean 4',
 };
 
@@ -42,6 +48,8 @@ const DEFAULT_SOURCES: Record<CellKind, string> = {
   python: 'from fractions import Fraction\n\nprint(Fraction(1, 2) + Fraction(1, 3))',
   macaulay2: 'R = QQ[x,y]\nI = ideal(x^2 - y, y^3)\n<< "Ideal: " << I << endl',
   polymake: 'use application "polytope";\nmy $c = cube(3);\nprint $c->FACETS;',
+  oscar: 'using Oscar\nR, (x, y) = polynomial_ring(QQ, ["x", "y"])\nf = x^2 - y\ng = x * y\nprintln("gcd = ", gcd(f, g))',
+  z3: '(declare-const x Int)\n(declare-const y Int)\n(assert (= (+ x y) 10))\n(assert (> x y))\n(check-sat)\n(get-model)',
   lean: 'example (n : Nat) : n + 0 = n := rfl',
 };
 
@@ -50,6 +58,8 @@ export const DEFAULT_SETTINGS: RuntimeSettings = {
   pythonPath: 'python3',
   macaulay2Path: 'M2',
   polymakePath: 'polymake',
+  juliaPath: 'julia',
+  z3Path: 'z3',
   leanPath: 'lean',
   latexPath: 'pdflatex',
   leanProject: '',
@@ -309,6 +319,14 @@ export function loadSettings(): RuntimeSettings {
         typeof parsed.polymakePath === 'string' && parsed.polymakePath.trim()
           ? parsed.polymakePath
           : DEFAULT_SETTINGS.polymakePath,
+      juliaPath:
+        typeof parsed.juliaPath === 'string' && parsed.juliaPath.trim()
+          ? parsed.juliaPath
+          : DEFAULT_SETTINGS.juliaPath,
+      z3Path:
+        typeof parsed.z3Path === 'string' && parsed.z3Path.trim()
+          ? parsed.z3Path
+          : DEFAULT_SETTINGS.z3Path,
       leanPath:
         typeof parsed.leanPath === 'string' && parsed.leanPath.trim()
           ? parsed.leanPath

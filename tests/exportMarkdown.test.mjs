@@ -17,6 +17,14 @@ test('code cells are fenced with a language and followed by output', () => {
     cellToMarkdown({ id: '3', kind: 'lean', source: 'example : True := by\n  trivial' }),
     '```lean\nexample : True := by\n  trivial\n```',
   );
+  assert.equal(
+    cellToMarkdown({ id: '4', kind: 'oscar', source: 'using Oscar' }),
+    '```julia\nusing Oscar\n```',
+  );
+  assert.equal(
+    cellToMarkdown({ id: '5', kind: 'z3', source: '(check-sat)' }),
+    '```smt2\n(check-sat)\n```',
+  );
 });
 
 test('rich displays are exported with the output', () => {

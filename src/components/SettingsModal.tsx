@@ -183,6 +183,18 @@ export function SettingsModal({
                 onChange={(polymakePath) => onChange({ polymakePath })}
               />
               <PathField
+                label="Julia (Oscar) executable"
+                value={settings.juliaPath}
+                placeholder="/opt/homebrew/bin/julia"
+                onChange={(juliaPath) => onChange({ juliaPath })}
+              />
+              <PathField
+                label="Z3 executable"
+                value={settings.z3Path}
+                placeholder="/opt/homebrew/bin/z3"
+                onChange={(z3Path) => onChange({ z3Path })}
+              />
+              <PathField
                 label="Lean executable"
                 value={settings.leanPath}
                 placeholder="/Users/you/.elan/bin/lean"
@@ -219,6 +231,18 @@ export function SettingsModal({
                   available={tools.polymake}
                   detail={tools.versions?.polymake}
                   hint={tools.paths?.polymake}
+                />
+                <ToolState
+                  label="Oscar (Julia)"
+                  available={tools.oscar}
+                  detail={tools.versions?.oscar}
+                  hint={tools.paths?.oscar}
+                />
+                <ToolState
+                  label="Z3"
+                  available={tools.z3}
+                  detail={tools.versions?.z3}
+                  hint={tools.paths?.z3}
                 />
                 <ToolState
                   label="Lean"
@@ -303,9 +327,9 @@ export function SettingsModal({
                 />
               </label>
               <p className="hint">
-                Every SageMath, Python, Macaulay2, Polymake, Lean, and LaTeX subprocess is
-                stopped after this many seconds. Individual cells can also be cancelled while
-                they run.
+                Every SageMath, Python, Macaulay2, Polymake, Oscar, Z3, Lean, and LaTeX
+                subprocess is stopped after this many seconds. Individual cells can also be
+                cancelled while they run.
               </p>
 
               <label>

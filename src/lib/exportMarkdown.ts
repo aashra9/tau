@@ -6,6 +6,8 @@ const FENCE_LANGUAGE: Partial<Record<CellKind, string>> = {
   python: 'python',
   macaulay2: 'macaulay2',
   polymake: 'polymake',
+  oscar: 'julia',
+  z3: 'smt2',
   lean: 'lean',
   latex: 'latex',
 };
@@ -15,6 +17,8 @@ const META_LABEL: Partial<Record<CellKind, string>> = {
   python: 'Python',
   macaulay2: 'Macaulay2',
   polymake: 'Polymake',
+  oscar: 'Oscar',
+  z3: 'Z3',
   lean: 'Lean 4',
 };
 

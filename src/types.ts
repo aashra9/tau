@@ -6,6 +6,8 @@ export type CellKind =
   | 'python'
   | 'macaulay2'
   | 'polymake'
+  | 'oscar'
+  | 'z3'
   | 'lean';
 
 export type CellStatus = 'ok' | 'error' | 'running';
@@ -56,6 +58,8 @@ export interface ToolStatus {
   python: boolean;
   macaulay2: boolean;
   polymake: boolean;
+  oscar: boolean;
+  z3: boolean;
   lean: boolean;
   mathlib: boolean;
   pdflatex: boolean;
@@ -68,6 +72,8 @@ export interface RuntimeSettings {
   pythonPath: string;
   macaulay2Path: string;
   polymakePath: string;
+  juliaPath: string;
+  z3Path: string;
   leanPath: string;
   latexPath: string;
   leanProject: string;

@@ -1206,8 +1206,8 @@ fn run_lean(
 }
 
 /// Write `code` to a temporary script and run `bin` with `args` followed by the
-/// script path. One-shot runtimes (Macaulay2 and Polymake) have no kernel
-/// driver, and each invocation starts from a fresh process.
+/// script path. One-shot runtimes (Macaulay2, Polymake, Oscar, and Z3) have no
+/// kernel driver, and each invocation starts from a fresh process.
 #[allow(clippy::too_many_arguments)]
 fn run_source_file(
     code: &str,
@@ -1284,6 +1284,57 @@ fn run_polymake(
         "Polymake",
         &bin,
         &["--script"],
+        timeout_secs,
+        run_id.as_deref(),
+        Some(&app),
+        restricted,
+    )
+}
+
+#[tauri::command]
+fn run_oscar(
+    code: String,
+    executable: Option<String>,
+    timeout_secs: Option<u64>,
+    run_id: Option<String>,
+    app: tauri::AppHandle,
+    restricted: Option<bool>,
+) -> Result<RunResult, String> {
+    let bin = resolve_executable(executable, "julia");
+    check_executable(&bin)?;
+    // Skip the user's startup file so the notebook behaves the same on every
+    // machine; Oscar is loaded by the cell's own `using Oscar`.
+    run_source_file(
+        &code,
+        ".jl",
+        "Oscar",
+        &bin,
+        &["--startup-file=no"],
+        timeout_secs,
+        run_id.as_deref(),
+        Some(&app),
+        restricted,
+    )
+}
+
+#[tauri::command]
+fn run_z3(
+    code: String,
+    executable: Option<String>,
+    timeout_secs: Option<u64>,
+    run_id: Option<String>,
+    app: tauri::AppHandle,
+    restricted: Option<bool>,
+) -> Result<RunResult, String> {
+    let bin = resolve_executable(executable, "z3");
+    check_executable(&bin)?;
+    // Z3 picks SMT-LIB2 from the `.smt2` extension.
+    run_source_file(
+        &code,
+        ".smt2",
+        "Z3",
+        &bin,
+        &[],
         timeout_secs,
         run_id.as_deref(),
         Some(&app),
@@ -1505,6 +1556,8 @@ fn check_tools(
     python: Option<String>,
     macaulay2: Option<String>,
     polymake: Option<String>,
+    julia: Option<String>,
+    z3: Option<String>,
     lean: Option<String>,
     lean_project: Option<String>,
     pdflatex: Option<String>,
@@ -1514,6 +1567,8 @@ fn check_tools(
     let python_bin = resolve_executable(python, "python3");
     let macaulay2_bin = resolve_executable(macaulay2, "M2");
     let polymake_bin = resolve_executable(polymake, "polymake");
+    let julia_bin = resolve_executable(julia, "julia");
+    let z3_bin = resolve_executable(z3, "z3");
     let lean_bin = resolve_executable(lean, "lean");
     let latex_bin = resolve_executable(pdflatex, "pdflatex");
 
@@ -1534,6 +1589,14 @@ fn check_tools(
         let bin = polymake_bin.clone();
         thread::spawn(move || probe_version(&bin, TOOL_PROBE_TIMEOUT))
     };
+    let julia_task = {
+        let bin = julia_bin.clone();
+        thread::spawn(move || probe_version(&bin, TOOL_PROBE_TIMEOUT))
+    };
+    let z3_task = {
+        let bin = z3_bin.clone();
+        thread::spawn(move || probe_version(&bin, TOOL_PROBE_TIMEOUT))
+    };
     let lean_task = {
         let bin = lean_bin.clone();
         thread::spawn(move || probe_version(&bin, TOOL_PROBE_TIMEOUT))
@@ -1547,6 +1610,8 @@ fn check_tools(
     let (python_ok, python_version) = python_task.join().unwrap_or((false, String::new()));
     let (macaulay2_ok, macaulay2_version) = macaulay2_task.join().unwrap_or((false, String::new()));
     let (polymake_ok, polymake_version) = polymake_task.join().unwrap_or((false, String::new()));
+    let (oscar_ok, oscar_version) = julia_task.join().unwrap_or((false, String::new()));
+    let (z3_ok, z3_version) = z3_task.join().unwrap_or((false, String::new()));
     let (lean_ok, lean_version) = lean_task.join().unwrap_or((false, String::new()));
     let (latex_ok, latex_version) = latex_task.join().unwrap_or((false, String::new()));
 
@@ -1555,6 +1620,8 @@ fn check_tools(
         "python": python_ok,
         "macaulay2": macaulay2_ok,
         "polymake": polymake_ok,
+        "oscar": oscar_ok,
+        "z3": z3_ok,
         "lean": lean_ok,
         "mathlib": mathlib,
         "pdflatex": latex_ok,
@@ -1563,6 +1630,8 @@ fn check_tools(
             "python": python_bin,
             "macaulay2": macaulay2_bin,
             "polymake": polymake_bin,
+            "oscar": julia_bin,
+            "z3": z3_bin,
             "lean": lean_bin,
             "pdflatex": latex_bin,
         },
@@ -1571,6 +1640,8 @@ fn check_tools(
             "python": python_version,
             "macaulay2": macaulay2_version,
             "polymake": polymake_version,
+            "oscar": oscar_version,
+            "z3": z3_version,
             "lean": lean_version,
             "pdflatex": latex_version,
         },
@@ -1718,6 +1789,8 @@ pub fn run() {
             run_python,
             run_macaulay2,
             run_polymake,
+            run_oscar,
+            run_z3,
             run_lean,
             compile_latex,
             cancel_run,

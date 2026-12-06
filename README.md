@@ -1,6 +1,6 @@
 # Tau — local mathematical workspace (MVP)
 
-Tau is a Tauri + React desktop prototype for `.tau` notebooks containing Markdown, LaTeX, SageMath, Python, Macaulay2, Polymake, and Lean 4 cells. Cells are stacked and edited in one main pane. SageMath, Python, Macaulay2, Polymake, and Lean execute as local subprocesses; no hosted service or API is used.
+Tau is a Tauri + React desktop prototype for `.tau` notebooks containing Markdown, LaTeX, SageMath, Python, Macaulay2, Polymake, Oscar, Z3, and Lean 4 cells. Cells are stacked and edited in one main pane. SageMath, Python, Macaulay2, Polymake, Oscar, Z3, and Lean execute as local subprocesses; no hosted service or API is used.
 
 **New to Tau? Read the [User Guide](USER_GUIDE.md)** for a full walkthrough of the workspace, settings, shortcuts, runtimes, and troubleshooting.
 
@@ -14,6 +14,8 @@ Tau is a Tauri + React desktop prototype for `.tau` notebooks containing Markdow
 - Python 3 (`python3` on PATH, or configure its full path in Settings)
 - Macaulay2 (`M2` on PATH, or configure its full path in Settings)
 - Polymake (`polymake` on PATH, or configure its full path in Settings)
+- Julia with Oscar (`julia` on PATH with the Oscar package installed)
+- Z3 (`z3` on PATH, or configure its full path in Settings)
 - Lean 4 (`lean` on PATH, or configure its full path in Settings)
 - A LaTeX distribution providing `pdflatex` (optional)
 
@@ -65,7 +67,7 @@ npm run test:lib    # Pure TypeScript helpers (needs Node 22.6+ for type strippi
 - **Run controls**: each executable cell can be run or cancelled, and **Run all** executes every SageMath, Python, Macaulay2, Polymake, and Lean cell in order with a **Stop all** action. The `…` menu can also **Run from here** or **Run above**. A status chip shows Running, OK, or Error with the last execution time, and an errored cell offers a **Settings** shortcut. A **Changed** chip marks a cell whose source was edited since its last run; the status bar and command palette then offer **Run changed cells**. The running count in the status bar jumps to a running cell.
 - **Runtime settings** (executable paths, Lean project directory, timeout) are remembered on this device via local storage.
 - **Keyboard shortcuts**: `⌘S` save, `⌘O` open, `⌘P` print, `⌘K` commands, `⌘F` find, `⌘G`/`⇧⌘G` next/previous match, `?` shortcut sheet, `⇧↵` (or `⌘↵`) run or compile the focused cell, `Tab`/`⇧Tab` indent, `⌘B`/`⌘I` bold/italic in Markdown, `⌥⌘↑/↓` move the focused cell, `⌥⌘J/K` focus the next/previous cell, `⇧⌘D` duplicate.
-- **Timeouts**: every SageMath, Python, Macaulay2, Polymake, Lean, and LaTeX subprocess is stopped after the configured timeout (120 seconds by default) so a runaway cell cannot hang the app.
+- **Timeouts**: every SageMath, Python, Macaulay2, Polymake, Oscar, Z3, Lean, and LaTeX subprocess is stopped after the configured timeout (120 seconds by default) so a runaway cell cannot hang the app.
 - **LaTeX**: the live preview renders basic inline and display math. Each LaTeX cell can be compiled individually, or use `Compile PDF` in the notebook header to compile all LaTeX cells into one PDF with an **Open PDF** action.
 - **Markdown**: the preview renders headings, paragraphs, lists, blockquotes, fenced code, emphasis, inline code, and inline math. Raw HTML is never injected. Lists and blockquotes continue on `Enter`, and brackets and quotes pair while typing.
 - **Outputs**: each executable cell has its own output panel with copy, wrap, and expand controls. Long output collapses to a preview with a **Show all** action; the wrap choice is remembered. Lean diagnostics can be jumped to or copied individually.
@@ -105,6 +107,23 @@ Macaulay2 cells use the default executable `M2`. If it is not on the app's PATH,
 
 Polymake cells use the default executable `polymake`. If it is not on the app's PATH, set the full executable path in Settings (for example `/opt/homebrew/bin/polymake`). Each run writes the cell to a temporary script and runs `polymake --script <file>`. Scripts should load the application they use and declare variables, for example `use application "polytope"; my $c = cube(3); print $c->FACETS;`. Earlier successful, unchanged Polymake cells are prepended as context, with diagnostics mapped back to the current cell's line numbers.
 
+## Oscar
+
+Oscar cells run through Julia. The default executable is `julia` (install Oscar into that Julia with `using Pkg; Pkg.add("Oscar")`). The setting is labeled **Julia (Oscar) executable**; if Julia is not on the app's PATH, set the full path in Settings (for example `/opt/homebrew/bin/julia` or `~/.juliaup/bin/julia`). Each run writes the cell to a temporary `.jl` script and runs `julia --startup-file=no <file>`. Start cells with `using Oscar`. Earlier successful, unchanged Oscar cells are prepended as context. Loading Oscar takes several seconds, so the first run in each cell is slower than in the kernel-backed runtimes.
+
+## Z3
+
+Z3 cells use the default executable `z3`. If it is not on the app's PATH, set the full executable path in Settings (for example `/opt/homebrew/bin/z3`). Each run writes the cell to a temporary `.smt2` script and runs `z3 <file>`. Write SMT-LIB2, for example:
+
+```smt2
+(declare-const x Int)
+(assert (> x 3))
+(check-sat)
+(get-model)
+```
+
+Earlier successful, unchanged Z3 cells are prepended as context, so declarations and assertions carry forward.
+
 ## `.tau` document format
 
 A `.tau` file is UTF-8 JSON:
@@ -121,7 +140,9 @@ A `.tau` file is UTF-8 JSON:
     {"id": "c4", "kind": "python", "source": "print(sum(range(10)))"},
     {"id": "c5", "kind": "macaulay2", "source": "R = QQ[x,y]\nI = ideal(x^2 - y, y^3)"},
     {"id": "c6", "kind": "polymake", "source": "use application \"polytope\";\nmy $c = cube(3);\nprint $c->F_VECTOR;"},
-    {"id": "c7", "kind": "lean", "source": "example : 2 + 2 = 4 := by norm_num"}
+    {"id": "c7", "kind": "oscar", "source": "using Oscar\nR, (x, y) = polynomial_ring(QQ, [\"x\", \"y\"])"},
+    {"id": "c8", "kind": "z3", "source": "(declare-const x Int)\n(assert (> x 3))\n(check-sat)"},
+    {"id": "c9", "kind": "lean", "source": "example : 2 + 2 = 4 := by norm_num"}
   ]
 }
 ```
@@ -133,7 +154,7 @@ When opening a file, Tau repairs recoverable issues (missing titles/ids, unknown
 - This is an initial prototype, not a production-safe code sandbox. SageMath, Python, Macaulay2, Polymake, and Lean cells execute with the current user's OS permissions. Only run code you trust.
 - LaTeX export compiles only LaTeX cells; Markdown and code cells are not yet incorporated into the PDF.
 - The live preview supports a deliberately small LaTeX/Markdown subset. It is not a full renderer.
-- SageMath and Python cells share a persistent session per notebook, so definitions carry across cells; Lean, Macaulay2, and Polymake cells reuse earlier successful cells as context. The session is cleared when you open or create a notebook, after a timeout or cancel, and via **Restart code session** in the palette.
+- SageMath and Python cells share a persistent session per notebook, so definitions carry across cells; Lean, Macaulay2, Polymake, Oscar, and Z3 cells reuse earlier successful cells as context. The session is cleared when you open or create a notebook, after a timeout or cancel, and via **Restart code session** in the palette.
 
 ## Runtime strategy
 

@@ -1,6 +1,6 @@
 # Tau User Guide
 
-Tau is a local-first mathematical workspace. A `.tau` document is a notebook of stacked cells — Markdown, LaTeX, SageMath, Python, Macaulay2, Polymake, and Lean 4 — and executable cells run as local processes on your machine.
+Tau is a local-first mathematical workspace. A `.tau` document is a notebook of stacked cells — Markdown, LaTeX, SageMath, Python, Macaulay2, Polymake, Oscar, Z3, and Lean 4 — and executable cells run as local processes on your machine.
 
 This guide covers installation, running the app, using the workspace, configuring runtimes, and troubleshooting.
 
@@ -23,6 +23,8 @@ Optional runtimes, depending on which cell types you use:
 - **Python 3** — provides the `python3` command
 - **Macaulay2** — provides the `M2` command
 - **Polymake** — provides the `polymake` command
+- **Julia + Oscar** — provides the `julia` command with the Oscar package
+- **Z3** — provides the `z3` command
 - **Lean 4** — provides the `lean` command; use a Lake project for Mathlib
 - **LaTeX** — provides `pdflatex` (MacTeX installs it at `/Library/TeX/texbin/pdflatex`)
 
@@ -34,6 +36,8 @@ npm --version
 cargo --version
 which sage
 which python3
+which julia
+which z3
 which lean
 which pdflatex
 ```
@@ -275,6 +279,35 @@ print $c->FACETS;
 
 Click **Run** or press `⇧↵` (or `⌘↵`). Tau writes the source to a temporary script and runs `polymake --script <file>`. Scripts must load the application they use and declare variables. Earlier successful, unchanged Polymake cells are prepended as context, and diagnostics are mapped back to the current cell's line numbers.
 
+### Oscar cells
+
+Oscar cells run through Julia with the configured `julia` executable:
+
+```julia
+using Oscar
+R, (x, y) = polynomial_ring(QQ, ["x", "y"])
+f = x^2 - y
+g = x * y
+println("gcd = ", gcd(f, g))
+```
+
+Click **Run** or press `⇧↵` (or `⌘↵`). Tau writes the source to a temporary `.jl` script and runs `julia --startup-file=no <file>`. Install Oscar into that Julia with `using Pkg; Pkg.add("Oscar")`. Earlier successful, unchanged Oscar cells are prepended as context. Loading Oscar takes several seconds, so each run is slower than the kernel-backed Python and SageMath cells.
+
+### Z3 cells
+
+Z3 cells run with the configured `z3` executable and contain SMT-LIB2:
+
+```smt2
+(declare-const x Int)
+(declare-const y Int)
+(assert (= (+ x y) 10))
+(assert (> x y))
+(check-sat)
+(get-model)
+```
+
+Click **Run** or press `⇧↵` (or `⌘↵`). Tau writes the source to a temporary `.smt2` script and runs `z3 <file>`. Earlier successful, unchanged Z3 cells are prepended as context, so declarations and assertions carry forward.
+
 ### Lean 4 cells
 
 Write a Lean file body. The built-in cell uses core Lean so it runs without Mathlib:
@@ -332,6 +365,8 @@ Open Settings from **Runtime settings** in the left pane.
 | **Python executable** | `python3` command or full path | `python3`, `/opt/homebrew/bin/python3` |
 | **Macaulay2 executable** | `M2` command or full path | `M2`, `/opt/homebrew/bin/M2` |
 | **Polymake executable** | `polymake` command or full path | `polymake`, `/opt/homebrew/bin/polymake` |
+| **Julia (Oscar) executable** | `julia` command or full path | `julia`, `/opt/homebrew/bin/julia`, `~/.juliaup/bin/julia` |
+| **Z3 executable** | `z3` command or full path | `z3`, `/opt/homebrew/bin/z3` |
 | **Lean executable** | `lean` command or full path | `lean`, `/Users/you/.elan/bin/lean` |
 | **Lean project directory** | Optional Lake project directory | `/Users/you/mathlib-project` |
 | **LaTeX engine** | `pdflatex` command or full path | `pdflatex`, `/Library/TeX/texbin/pdflatex` |
@@ -541,6 +576,6 @@ Tau executes SageMath, Python, Macaulay2, Polymake, and Lean with your current O
 
 - LaTeX export only includes LaTeX cells.
 - The Markdown/LaTeX preview is a small subset, not a full renderer.
-- SageMath and Python share a persistent session per notebook; Lean reuses earlier successful cells as context. Sessions reset on new/open, timeout, cancel, or **Restart code session**.
+- SageMath and Python share a persistent session per notebook; Lean, Macaulay2, Polymake, Oscar, and Z3 reuse earlier successful cells as context. Sessions reset on new/open, timeout, cancel, or **Restart code session**.
 - Restricted mode limits network access only; it is not a filesystem sandbox.
 - Settings are per-device, not stored in the document.

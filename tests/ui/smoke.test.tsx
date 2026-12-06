@@ -52,7 +52,7 @@ describe('settings', () => {
     render(
       <SettingsModal
         settings={{ ...DEFAULT_SETTINGS }}
-        tools={{ sage: true, python: true, lean: false, mathlib: false, pdflatex: true }}
+        tools={{ sage: true, python: true, oscar: false, z3: false, lean: false, mathlib: false, pdflatex: true }}
         initialTab="runtimes"
         onChange={onChange}
         onReset={vi.fn()}
@@ -76,6 +76,8 @@ describe('settings', () => {
         tools={{
           sage: true,
           python: true,
+          oscar: false,
+          z3: false,
           lean: true,
           mathlib: true,
           pdflatex: true,

@@ -123,20 +123,24 @@ test('rich displays survive a save and load round-trip', () => {
   assert.equal(filtered.cells[0].displays?.length, 4);
 });
 
-test('Macaulay2 and Polymake cells survive a save and load round-trip', () => {
+test('Macaulay2, Polymake, Oscar, and Z3 cells survive a save and load round-trip', () => {
   const doc = createBlankDocument();
   doc.cells = [
     { id: 'm', kind: 'macaulay2', source: 'R = QQ[x,y]' },
     { id: 'p', kind: 'polymake', source: '$c = cube(3);' },
+    { id: 'o', kind: 'oscar', source: 'using Oscar' },
+    { id: 'z', kind: 'z3', source: '(check-sat)' },
   ];
   const saved = JSON.parse(JSON.stringify(serializeDocument(doc)));
   const parsed = parseDocument(JSON.stringify(saved));
   assert.deepEqual(
     parsed.cells.map((cell) => cell.kind),
-    ['macaulay2', 'polymake'],
+    ['macaulay2', 'polymake', 'oscar', 'z3'],
   );
   assert.equal(parsed.cells[0].source, 'R = QQ[x,y]');
   assert.equal(parsed.cells[1].source, '$c = cube(3);');
+  assert.equal(parsed.cells[2].source, 'using Oscar');
+  assert.equal(parsed.cells[3].source, '(check-sat)');
 });
 
 test('parsing rejects files that exceed the size limits', () => {
