@@ -510,61 +510,76 @@ for _line in _requests:
 "#;
 
 /// Sage setup: import the Sage library, use its preparser, and route
-/// `show()` through Tau's display channel so plots become images and math
-/// becomes rendered LaTeX instead of plain text.
+/// `show()` and the rich display manager through Tau's display channel so
+/// plots become images and math becomes rendered LaTeX instead of plain text.
 const SAGE_PREAMBLE: &str = r#"
 exec('from sage.all import *', _namespace)
 from sage.repl.preparse import preparse as _preparse
 
-def _tau_sage_show(*_objs, **_options):
+def _tau_render(_obj, **_options):
     import base64, tempfile
     from sage.plot.graphics import Graphics
     from sage.plot.plot3d.base import Graphics3d
     from sage.misc.latex import latex
+    if isinstance(_obj, (list, tuple)):
+        _results = [_tau_render(_item, **_options) for _item in _obj]
+        return bool(_results) and all(_results)
+    if isinstance(_obj, (Graphics, Graphics3d)):
+        _fd, _name = tempfile.mkstemp(suffix='.png')
+        os.close(_fd)
+        try:
+            try:
+                _obj.save(_name, **_options)
+            except TypeError:
+                _obj.save(_name)
+            with open(_name, 'rb') as _file:
+                _tau_display('image/png', base64.b64encode(_file.read()).decode('ascii'))
+            return True
+        except Exception:
+            return False
+        finally:
+            try:
+                os.unlink(_name)
+            except OSError:
+                pass
+    try:
+        _tex = latex(_obj)
+    except Exception:
+        _tex = ''
+    if _tex:
+        _tau_display('text/latex', _tex)
+        return True
+    return False
+
+def _tau_sage_show(*_objs, **_options):
     _original = _namespace.get('_tau_original_show')
     if not _objs:
         if _original is not None:
             _original()
         return
     for _obj in _objs:
-        if isinstance(_obj, (list, tuple)):
-            _tau_sage_show(*_obj, **_options)
-            continue
-        _is_graphic = isinstance(_obj, (Graphics, Graphics3d))
-        _handled = False
-        if _is_graphic:
-            _fd, _name = tempfile.mkstemp(suffix='.png')
-            os.close(_fd)
-            try:
-                try:
-                    _obj.save(_name, **_options)
-                except TypeError:
-                    _obj.save(_name)
-                with open(_name, 'rb') as _file:
-                    _tau_display('image/png', base64.b64encode(_file.read()).decode('ascii'))
-                _handled = True
-            except Exception:
-                _handled = False
-            finally:
-                try:
-                    os.unlink(_name)
-                except OSError:
-                    pass
-        if not _handled and not _is_graphic:
-            try:
-                _tex = latex(_obj)
-            except Exception:
-                _tex = ''
-            if _tex:
-                _tau_display('text/latex', _tex)
-                _handled = True
-        if not _handled and _original is not None:
+        if not _tau_render(_obj, **_options) and _original is not None:
             _original(_obj, **_options)
 
 _namespace['_tau_original_show'] = _namespace.get('show')
 _namespace['show'] = _tau_sage_show
 if 'pretty_print' in _namespace:
     _namespace['pretty_print'] = _tau_sage_show
+
+# Graphics objects display themselves through the rich output manager, which
+# falls back to plain text outside a notebook. Route those displays to Tau too.
+from sage.repl.rich_output import get_display_manager as _get_display_manager
+_tau_display_manager = _get_display_manager()
+_tau_original_display_immediately = _tau_display_manager.display_immediately
+
+def _tau_display_immediately(_obj, **rich_repr_kwds):
+    from sage.plot.graphics import Graphics
+    from sage.plot.plot3d.base import Graphics3d
+    if isinstance(_obj, (Graphics, Graphics3d)) and _tau_render(_obj, **rich_repr_kwds):
+        return
+    return _tau_original_display_immediately(_obj, **rich_repr_kwds)
+
+_tau_display_manager.display_immediately = _tau_display_immediately
 "#;
 
 #[derive(Deserialize)]
@@ -1941,7 +1956,7 @@ mod tests {
             key,
             "sage",
             "sage",
-            "x = var('x')\nshow(plot(sin(x), (x, -pi, pi)))\nshow(integrate(x**2, x))\nprint('plain text')",
+            "x = var('x')\nshow(plot(sin(x), (x, -pi, pi)))\nP = polytopes.cube()\nP.show()\nshow(integrate(x**2, x))\nprint('plain text')",
             Duration::from_secs(120),
             RunContext {
                 run_id: None,
@@ -1953,12 +1968,14 @@ mod tests {
         stop_test_kernel(key);
         assert!(result.success, "{}", result.stderr);
         assert!(result.stdout.contains("plain text"), "{}", result.stdout);
+        let images = result
+            .displays
+            .iter()
+            .filter(|display| display.mime == "image/png" && !display.data.is_empty())
+            .count();
         assert!(
-            result
-                .displays
-                .iter()
-                .any(|display| display.mime == "image/png" && !display.data.is_empty()),
-            "missing plot image"
+            images >= 2,
+            "expected a plot image from show() and P.show(), got {images}"
         );
         assert!(
             result
