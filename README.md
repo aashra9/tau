@@ -103,7 +103,7 @@ Macaulay2 cells use the default executable `M2`. If it is not on the app's PATH,
 
 ## Polymake
 
-Polymake cells use the default executable `polymake`. If it is not on the app's PATH, set the full executable path in Settings (for example `/opt/homebrew/bin/polymake`). Each run writes the cell to a temporary script and runs `polymake --script <file>`. Earlier successful, unchanged Polymake cells are prepended as context, with diagnostics mapped back to the current cell's line numbers.
+Polymake cells use the default executable `polymake`. If it is not on the app's PATH, set the full executable path in Settings (for example `/opt/homebrew/bin/polymake`). Each run writes the cell to a temporary script and runs `polymake --script <file>`. Scripts should load the application they use and declare variables, for example `use application "polytope"; my $c = cube(3); print $c->FACETS;`. Earlier successful, unchanged Polymake cells are prepended as context, with diagnostics mapped back to the current cell's line numbers.
 
 ## `.tau` document format
 
@@ -120,7 +120,7 @@ A `.tau` file is UTF-8 JSON:
     {"id": "c3", "kind": "sage", "source": "print(2+2)"},
     {"id": "c4", "kind": "python", "source": "print(sum(range(10)))"},
     {"id": "c5", "kind": "macaulay2", "source": "R = QQ[x,y]\nI = ideal(x^2 - y, y^3)"},
-    {"id": "c6", "kind": "polymake", "source": "$c = cube(3);\nprint $c->F_VECTOR;"},
+    {"id": "c6", "kind": "polymake", "source": "use application \"polytope\";\nmy $c = cube(3);\nprint $c->F_VECTOR;"},
     {"id": "c7", "kind": "lean", "source": "example : 2 + 2 = 4 := by norm_num"}
   ]
 }

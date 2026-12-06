@@ -36,7 +36,7 @@ export const STARTER_TEMPLATES: readonly StarterTemplate[] = [
     title: 'Polytope',
     description: 'Inspect a cube in Polymake.',
     kind: 'polymake',
-    source: '$c = cube(3);\nprint $c->F_VECTOR;',
+    source: 'use application "polytope";\nmy $c = cube(3);\nprint $c->F_VECTOR;',
   },
   {
     id: 'script',

@@ -266,11 +266,12 @@ Click **Run** or press `⇧↵` (or `⌘↵`). Tau writes the source to a tempor
 Polymake cells run with the configured `polymake` executable:
 
 ```perl
-$c = cube(3);
+use application "polytope";
+my $c = cube(3);
 print $c->FACETS;
 ```
 
-Click **Run** or press `⇧↵` (or `⌘↵`). Tau writes the source to a temporary script and runs `polymake --script <file>`. Earlier successful, unchanged Polymake cells are prepended as context, and diagnostics are mapped back to the current cell's line numbers.
+Click **Run** or press `⇧↵` (or `⌘↵`). Tau writes the source to a temporary script and runs `polymake --script <file>`. Scripts must load the application they use and declare variables. Earlier successful, unchanged Polymake cells are prepended as context, and diagnostics are mapped back to the current cell's line numbers.
 
 ### Lean 4 cells
 

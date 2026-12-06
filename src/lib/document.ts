@@ -41,7 +41,7 @@ const DEFAULT_SOURCES: Record<CellKind, string> = {
   sage: 'print(2 + 2)',
   python: 'from fractions import Fraction\n\nprint(Fraction(1, 2) + Fraction(1, 3))',
   macaulay2: 'R = QQ[x,y]\nI = ideal(x^2 - y, y^3)\n<< "Ideal: " << I << endl',
-  polymake: '$c = cube(3);\nprint $c->FACETS;',
+  polymake: 'use application "polytope";\nmy $c = cube(3);\nprint $c->FACETS;',
   lean: 'example (n : Nat) : n + 0 = n := rfl',
 };
 
