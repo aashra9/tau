@@ -799,6 +799,7 @@ export default function App() {
             projectDir: settings.leanProject || null,
             timeoutSecs: settings.timeoutSecs,
             runId,
+            session,
             restricted: settings.restrictedNetwork,
           });
           result = {
@@ -1972,7 +1973,8 @@ export default function App() {
       cell.kind === 'sage' ||
       cell.kind === 'polymake' ||
       cell.kind === 'oscar' ||
-      cell.kind === 'z3',
+      cell.kind === 'z3' ||
+      cell.kind === 'lean',
   );
   const failedCell = doc.cells.find(
     (cell) => cell.status === 'error' && !busyCells.has(cell.id),

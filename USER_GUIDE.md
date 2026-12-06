@@ -115,7 +115,7 @@ npm run build       # frontend production build
 2. Open **Settings** from the left pane (or click any runtime row).
 3. Set the executable paths for the runtimes you use. For Mathlib, also set the **Lean project directory** with the folder button or by typing the path. The line below the field shows whether Tau is in **Core Lean mode** or using a **Lake project**, and whether Mathlib was detected.
 4. Close Settings. The runtime rows in the left pane update automatically.
-5. Start from the **Start with** panel (proof sketch, calculation, ideal, polytope, script, notes), load the **Example notebook**, or type in the first cell. Then use **Run** for SageMath/Python/Macaulay2/Polymake/Lean or **Compile** for LaTeX.
+5. Start from the **Start with** panel (proof sketch, calculation, ideal, polytope, script, notes), load the **Example notebook**, or type in the first cell. Then use **Run** for SageMath/Python/Macaulay2/Polymake/Oscar/Z3/Lean or **Compile** for LaTeX.
 6. Save with **Save** or `⌘S`.
 
 Runtime settings are remembered on this device.
@@ -132,13 +132,13 @@ Tau uses a docked left pane and one broad notebook column:
 
 When the notebook is empty, a **Start with** panel offers six starter templates (proof sketch, calculation, ideal, polytope, script, notes) alongside quick actions for opening a file, adding a cell, or opening the command palette. In the desktop app it also lists your recently opened notebooks. A small first-run hint above the notebook summarizes the core gestures and can be dismissed.
 
-The cells in this build are **Text**, **Markdown**, **LaTeX**, **SageMath**, **Python**, **Macaulay2**, **Polymake**, and **Lean 4**.
+The cells in this build are **Text**, **Markdown**, **LaTeX**, **SageMath**, **Python**, **Macaulay2**, **Polymake**, **Oscar**, **Z3**, and **Lean 4**.
 
 ### Notebook cells
 
 Every cell is always visible and editable in the single main pane. Cells are shown in document order with a number (`#1`, `#2`, …); the cell you last interacted with is highlighted, and the left-pane outline marks it too.
 
-- **Run** appears on SageMath, Python, Macaulay2, Polymake, and Lean 4 cells. While a cell is running, the same button becomes **Cancel**, which stops that subprocess immediately. A status chip shows Running, OK, or Error, plus the last run time. If you edit a cell after running it, a **Changed** chip appears instead.
+- **Run** appears on SageMath, Python, Macaulay2, Polymake, Oscar, Z3, and Lean 4 cells. While a cell is running, the same button becomes **Cancel**, which stops that subprocess immediately. A status chip shows Running, OK, or Error, plus the last run time. If you edit a cell after running it, a **Changed** chip appears instead.
 - **Run all** in the top bar executes every executable cell in document order; **Stop all** cancels the current cell and stops the queue. The `…` menu also offers Run from here and Run above. When any cell has changed since its last run, the status bar shows a **Run changed** action and the palette gains **Run changed cells**.
 - If a cell fails, a **Settings** button appears next to its status and opens the matching settings tab (Lean, LaTeX, or runtimes).
 - **Compile** appears on LaTeX cells and compiles just that cell.
@@ -316,12 +316,13 @@ example (n : ℕ) : n + 0 = n := by
   simp
 ```
 
-Click **Run** or press `⇧↵` (or `⌘↵`). Tau writes the source to a temporary `.lean` file and runs it.
+Click **Run** or press `⇧↵` (or `⌘↵`). Tau starts a Lean language server and keeps it running for the notebook, so imports stay loaded between cells.
 
-- With **Lean project directory** set to a Lake project, Tau runs `lake env lean <file>` from that directory.
-- Without a project directory, Tau runs `lean <file>` directly.
+- With **Lean project directory** set to a Lake project, Tau starts `lake env lean --server` from that directory.
+- Without a project directory, Tau starts `lean --server` directly.
 - Mathlib imports require a project where Mathlib is already installed.
-- Earlier Lean cells that ran successfully and are unchanged are prepended as context (with imports hoisted), so definitions and theorems carry forward. Diagnostics are mapped back to the current cell's line numbers.
+- Earlier Lean cells that ran successfully and are unchanged are prepended as context (with imports hoisted), so definitions and theorems carry forward. The server reuses the unchanged prefix, so Mathlib does not reload for every cell. Diagnostics are mapped back to the current cell's line numbers.
+- Use **Restart code session** to stop the server and start fresh.
 
 ### Setting up Mathlib
 
@@ -350,7 +351,7 @@ lake build
 
 Each executable cell has its own output card showing stdout and stderr, the run state, and a copy button. Output is streamed while the cell runs, and the elapsed timer updates live. Outputs are stored with the document when you save; restored outputs are marked **previous session** until the cell runs again. If a run times out, the output explains that the process was stopped.
 
-Output tools: copy, toggle line wrapping, expand/collapse long output, and clear. In the header, **Changed** means the cell was edited since its last run, and **Stale** means an earlier cell in the same session changed after this one ran. **Restart session** in the status bar clears Python, SageMath, Polymake, Oscar, and Z3 memory.
+Output tools: copy, toggle line wrapping, expand/collapse long output, and clear. In the header, **Changed** means the cell was edited since its last run, and **Stale** means an earlier cell in the same session changed after this one ran. **Restart session** in the status bar clears Python, SageMath, Polymake, Oscar, Z3, and Lean memory.
 
 ---
 
@@ -391,7 +392,7 @@ Because Tau is launched as a desktop app, it may not inherit your shell's `PATH`
 | `⌘S` | Save notebook |
 | `⌘O` | Open notebook |
 | `⌘P` | Print / Save as PDF |
-| `⇧↵` / `⌘↵` | Run the focused SageMath/Python/Macaulay2/Polymake/Lean cell, or compile the focused LaTeX cell |
+| `⇧↵` / `⌘↵` | Run the focused SageMath/Python/Macaulay2/Polymake/Oscar/Z3/Lean cell, or compile the focused LaTeX cell |
 | `Tab` / `⇧Tab` | Indent or outdent in the editor |
 | `⌘B` / `⌘I` | Bold or italic in a Markdown cell |
 | `⌘Z` | Undo the last structural change (outside a text editor) |
@@ -559,12 +560,12 @@ The file's JSON must contain `"format": "tau"`. A plain `.json` file is not auto
 
 ## 11. Security
 
-Tau executes SageMath, Python, Macaulay2, Polymake, and Lean with your current OS user permissions. It is **not** a sandbox.
+Tau executes SageMath, Python, Macaulay2, Polymake, Oscar, Z3, and Lean with your current OS user permissions. It is **not** a sandbox.
 
 - Opened notebooks start untrusted; only run code after you choose **Trust notebook**.
 - Treat executable cells like terminal commands.
 - Only open and run `.tau` documents you trust.
-- Do not run untrusted Sage, Python, Macaulay2, Polymake, or Lean source.
+- Do not run untrusted Sage, Python, Macaulay2, Polymake, Oscar, Z3, or Lean source.
 - Review a document before pressing **Run**.
 - Be especially careful with Lean project directories, since `lake env` runs commands from that project.
 - **Restricted mode** (Settings → Advanced, macOS) blocks network access for code cells, but does not restrict file access. It is a best-effort guard, not a sandbox.
@@ -575,6 +576,6 @@ Tau executes SageMath, Python, Macaulay2, Polymake, and Lean with your current O
 
 - LaTeX export only includes LaTeX cells.
 - The Markdown/LaTeX preview is a small subset, not a full renderer.
-- SageMath, Python, Polymake, Oscar, and Z3 share persistent sessions per notebook; Lean and Macaulay2 reuse earlier successful cells as context. Sessions reset on new/open, timeout, cancel, or **Restart code session**.
+- SageMath, Python, Polymake, Oscar, Z3, and Lean 4 keep persistent sessions per notebook; Macaulay2 reuses earlier successful cells as context. Sessions reset on new/open, timeout, cancel, or **Restart code session**.
 - Restricted mode limits network access only; it is not a filesystem sandbox.
 - Settings are per-device, not stored in the document.

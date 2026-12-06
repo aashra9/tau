@@ -54,8 +54,8 @@ npm run test:lib    # Pure TypeScript helpers (needs Node 22.6+ for type strippi
 
 - **Notebook layout**: a dockable left pane holds the **Add cell** button, runtime status, a filterable cell outline, and view/workspace actions. The pane can be collapsed to an icon rail or resized by dragging its edge; the notebook takes the remaining width. Cells are reordered by dragging the grip handle.
 - **Starters and empty states**: an empty notebook offers starter templates (proof sketch, calculation, ideal, polytope, script, notes), plus quick actions to open a file, add a cell, or open the command palette. On the desktop app, recently opened notebooks are listed underneath for one-click reopening. A dismissible first-run hint points at the essential gestures.
-- **Add cell picker**: one button opens a searchable chooser for Text, Markdown, LaTeX, SageMath, Python, Macaulay2, Polymake, or Lean 4. Hover between cells to insert at that exact position.
-- **Compact cells**: source and output controls live in the cell header. The cell type is a dropdown in the header, so a cell can be switched between Text, Markdown, LaTeX, SageMath, Python, Macaulay2, Polymake, and Lean 4 in place. Hiding the source merges the cell directly into its preview, and hiding output leaves a small `OUTPUT` chip in the header. Click a cell header to collapse it, and the collapsed state is remembered. Markdown and LaTeX cells can switch between side-by-side and stacked editor/preview panes.
+- **Add cell picker**: one button opens a searchable chooser for Text, Markdown, LaTeX, SageMath, Python, Macaulay2, Polymake, Oscar, Z3, or Lean 4. Hover between cells to insert at that exact position.
+- **Compact cells**: source and output controls live in the cell header. The cell type is a dropdown in the header, so a cell can be switched between Text, Markdown, LaTeX, SageMath, Python, Macaulay2, Polymake, Oscar, Z3, and Lean 4 in place. Hiding the source merges the cell directly into its preview, and hiding output leaves a small `OUTPUT` chip in the header. Click a cell header to collapse it, and the collapsed state is remembered. Markdown and LaTeX cells can switch between side-by-side and stacked editor/preview panes.
 - **Cell options**: the `…` menu can run from here or above, duplicate a cell, copy its source, output, or the cell as Markdown, clear output, or delete it.
 - **Command palette and search**: `⌘K` opens a searchable command list with recent commands, grouped sections, icons, and match highlighting; `⌘F` finds text across sources and outputs, with a contextual result list and next/previous navigation (`↵` / `⇧↵` or `⌘G` / `⇧⌘G`). The palette also exports the notebook as Markdown or opens the print dialog.
 - **Shortcut sheet**: press `?` (or `⌘/`) for the full keyboard reference.
@@ -64,7 +64,7 @@ npm run test:lib    # Pure TypeScript helpers (needs Node 22.6+ for type strippi
 - **Open / Save** use native macOS file dialogs. Documents are written as UTF-8 JSON with the `.tau` extension. Recently opened or saved notebooks are remembered for quick reopening from the starter panel.
 - **Undo / redo**: structural edits (add, delete, duplicate, reorder, clear output) can be undone with the toolbar buttons or `⌘Z` / `⇧⌘Z`. Text editing keeps the editor's native undo.
 - **Draft recovery**: unsaved edits are autosaved locally and offered back after a crash or restart.
-- **Run controls**: each executable cell can be run or cancelled, and **Run all** executes every SageMath, Python, Macaulay2, Polymake, and Lean cell in order with a **Stop all** action. The `…` menu can also **Run from here** or **Run above**. A status chip shows Running, OK, or Error with the last execution time, and an errored cell offers a **Settings** shortcut. A **Changed** chip marks a cell whose source was edited since its last run; the status bar and command palette then offer **Run changed cells**. The running count in the status bar jumps to a running cell.
+- **Run controls**: each executable cell can be run or cancelled, and **Run all** executes every SageMath, Python, Macaulay2, Polymake, Oscar, Z3, and Lean cell in order with a **Stop all** action. The `…` menu can also **Run from here** or **Run above**. A status chip shows Running, OK, or Error with the last execution time, and an errored cell offers a **Settings** shortcut. A **Changed** chip marks a cell whose source was edited since its last run; the status bar and command palette then offer **Run changed cells**. The running count in the status bar jumps to a running cell.
 - **Runtime settings** (executable paths, Lean project directory, timeout) are remembered on this device via local storage.
 - **Keyboard shortcuts**: `⌘S` save, `⌘O` open, `⌘P` print, `⌘K` commands, `⌘F` find, `⌘G`/`⇧⌘G` next/previous match, `?` shortcut sheet, `⇧↵` (or `⌘↵`) run or compile the focused cell, `Tab`/`⇧Tab` indent, `⌘B`/`⌘I` bold/italic in Markdown, `⌥⌘↑/↓` move the focused cell, `⌥⌘J/K` focus the next/previous cell, `⇧⌘D` duplicate.
 - **Timeouts**: every SageMath, Python, Macaulay2, Polymake, Oscar, Z3, Lean, and LaTeX subprocess is stopped after the configured timeout (120 seconds by default) so a runaway cell cannot hang the app.
@@ -75,7 +75,7 @@ npm run test:lib    # Pure TypeScript helpers (needs Node 22.6+ for type strippi
 
 ## Lean + Mathlib
 
-For proofs importing Mathlib, create or use a Lake project with Mathlib already installed, then open Tau Settings and set **Lean project directory** to that project (the folder button opens a native picker). Tau executes `lake env lean <temporary-file>` from that directory. For a standalone Lean installation, leave the project directory blank.
+For proofs importing Mathlib, create or use a Lake project with Mathlib already installed, then open Tau Settings and set **Lean project directory** to that project (the folder button opens a native picker). Tau starts a Lean language server (`lake env lean --server`) from that directory and keeps it running, so Mathlib stays loaded between cells. For a standalone Lean installation, leave the project directory blank.
 
 Lean errors are parsed into clickable diagnostics with line/column locations; selecting one jumps to that position in the cell source.
 
@@ -151,10 +151,10 @@ When opening a file, Tau repairs recoverable issues (missing titles/ids, unknown
 
 ## Current MVP limitations
 
-- This is an initial prototype, not a production-safe code sandbox. SageMath, Python, Macaulay2, Polymake, and Lean cells execute with the current user's OS permissions. Only run code you trust.
+- This is an initial prototype, not a production-safe code sandbox. SageMath, Python, Macaulay2, Polymake, Oscar, Z3, and Lean cells execute with the current user's OS permissions. Only run code you trust.
 - LaTeX export compiles only LaTeX cells; Markdown and code cells are not yet incorporated into the PDF.
 - The live preview supports a deliberately small LaTeX/Markdown subset. It is not a full renderer.
-- SageMath, Python, Polymake, Oscar, and Z3 cells share persistent sessions per notebook, so definitions carry across cells; Lean and Macaulay2 cells reuse earlier successful cells as context. Sessions are cleared when you open or create a notebook, after a timeout or cancel, and via **Restart code session** in the palette.
+- SageMath, Python, Polymake, Oscar, Z3, and Lean 4 keep persistent sessions per notebook (Lean keeps its language server and imports loaded); Macaulay2 cells reuse earlier successful cells as context. Sessions are cleared when you open or create a notebook, after a timeout or cancel, and via **Restart code session** in the palette.
 
 ## Runtime strategy
 

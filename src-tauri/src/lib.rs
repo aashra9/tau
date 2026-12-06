@@ -439,6 +439,14 @@ fn run_command(
     Ok(result)
 }
 
+/// Per-session bookkeeping for the Lean language server.
+struct LeanState {
+    uri: String,
+    path: String,
+    version: i64,
+    opened: bool,
+}
+
 /// A long-lived code session (Python, Sage, Julia, or Z3) so definitions
 /// survive from cell to cell.
 struct Kernel {
@@ -446,6 +454,8 @@ struct Kernel {
     stdin: ChildStdin,
     lines: mpsc::Receiver<String>,
     stderr_log: Arc<Mutex<String>>,
+    /// Language-server bookkeeping for Lean sessions.
+    lean: Option<LeanState>,
 }
 
 type KernelHandle = Arc<Mutex<Kernel>>;
@@ -809,9 +819,23 @@ struct KernelResponse {
     displays: Vec<Display>,
 }
 
+/// How a session's stdout is turned into messages.
+#[derive(Clone, Copy)]
+enum SessionReader {
+    /// One message per line (JSON drivers and raw runtimes).
+    Lines,
+    /// LSP frames: `Content-Length` headers followed by a JSON body.
+    LspFrames,
+}
+
 /// Wire up stdio, reader threads, and the kernel state for an already-built
-/// command. Shared by the line-protocol sessions and the raw Z3 session.
-fn start_session(mut command: Command, label: &str) -> Result<Kernel, String> {
+/// command. Shared by the line-protocol sessions, the raw runtimes, and Lean's
+/// language-server session.
+fn start_session(
+    mut command: Command,
+    label: &str,
+    reader: SessionReader,
+) -> Result<Kernel, String> {
     command
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -834,15 +858,50 @@ fn start_session(mut command: Command, label: &str) -> Result<Kernel, String> {
         .ok_or_else(|| "Could not read the session errors".to_string())?;
 
     let (tx, lines) = mpsc::channel();
-    thread::spawn(move || {
-        for line in BufReader::new(stdout).lines() {
-            match line {
-                Ok(line) => {
-                    if tx.send(line).is_err() {
+    thread::spawn(move || match reader {
+        SessionReader::Lines => {
+            for line in BufReader::new(stdout).lines() {
+                match line {
+                    Ok(line) => {
+                        if tx.send(line).is_err() {
+                            break;
+                        }
+                    }
+                    Err(_) => break,
+                }
+            }
+        }
+        SessionReader::LspFrames => {
+            let mut reader = BufReader::new(stdout);
+            loop {
+                let mut length: Option<usize> = None;
+                loop {
+                    let mut header = String::new();
+                    match reader.read_line(&mut header) {
+                        Ok(0) | Err(_) => return,
+                        Ok(_) => {}
+                    }
+                    let header = header.trim_end();
+                    if header.is_empty() {
                         break;
                     }
+                    if let Some((name, value)) = header.split_once(':') {
+                        if name.eq_ignore_ascii_case("content-length") {
+                            length = value.trim().parse().ok();
+                        }
+                    }
                 }
-                Err(_) => break,
+                let Some(length) = length else { continue };
+                let mut body = vec![0u8; length];
+                if reader.read_exact(&mut body).is_err() {
+                    return;
+                }
+                let Ok(text) = String::from_utf8(body) else {
+                    continue;
+                };
+                if tx.send(text).is_err() {
+                    return;
+                }
             }
         }
     });
@@ -865,6 +924,7 @@ fn start_session(mut command: Command, label: &str) -> Result<Kernel, String> {
         stdin,
         lines,
         stderr_log,
+        lean: None,
     })
 }
 
@@ -906,7 +966,11 @@ fn spawn_kernel(
         }
     }
     apply_sandbox(&mut command, restricted);
-    let mut kernel = start_session(command, &format!("{language} session (`{executable}`)"))?;
+    let mut kernel = start_session(
+        command,
+        &format!("{language} session (`{executable}`)"),
+        SessionReader::Lines,
+    )?;
 
     // Health check: make sure the interpreter actually started before the UI
     // waits on the first cell. Sage imports sage.all first, which can be slow.
@@ -1292,6 +1356,417 @@ fn run_python(
     })
 }
 
+/// Encode an absolute path as a `file://` URI for the Lean language server.
+fn file_uri(path: &std::path::Path) -> String {
+    let mut uri = String::from("file://");
+    for byte in path.to_string_lossy().bytes() {
+        match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' | b'/' => {
+                uri.push(byte as char)
+            }
+            _ => uri.push_str(&format!("%{byte:02X}")),
+        }
+    }
+    uri
+}
+
+/// Write one LSP message with its `Content-Length` frame.
+fn write_lsp(stdin: &mut ChildStdin, message: &serde_json::Value) -> Result<(), String> {
+    let body = serde_json::to_vec(message).map_err(|error| error.to_string())?;
+    write!(stdin, "Content-Length: {}\r\n\r\n", body.len())
+        .and_then(|_| stdin.write_all(&body))
+        .and_then(|_| stdin.flush())
+        .map_err(|error| error.to_string())
+}
+
+/// Render LSP diagnostics as `<file>:<line>:<column>: <severity>: <message>`,
+/// the shape Lean's command-line output uses, so the existing parser and
+/// jump-to-error behavior keep working.
+fn format_lean_diagnostics(diagnostics: &[serde_json::Value], path: &str) -> String {
+    let mut output = String::new();
+    for diagnostic in diagnostics {
+        let severity = match diagnostic["severity"].as_i64().unwrap_or(3) {
+            1 => "error",
+            2 => "warning",
+            _ => "information",
+        };
+        let start = &diagnostic["range"]["start"];
+        let line = start["line"].as_i64().unwrap_or(0) + 1;
+        let column = start["character"].as_i64().unwrap_or(0) + 1;
+        let message = diagnostic["message"].as_str().unwrap_or_default();
+        let mut lines = message.lines();
+        output.push_str(&format!(
+            "{path}:{line}:{column}: {severity}: {}\n",
+            lines.next().unwrap_or_default()
+        ));
+        for continuation in lines {
+            output.push_str("  ");
+            output.push_str(continuation);
+            output.push('\n');
+        }
+    }
+    output
+}
+
+/// Run code in a persistent Lean language server. Lean has no REPL; the LSP
+/// server keeps imports (including Mathlib) elaborated and reuses the
+/// unchanged prefix of the file between cells.
+fn run_in_lean_session(
+    key: &str,
+    executable: &str,
+    project_dir: Option<&std::path::Path>,
+    code: &str,
+    limit: Duration,
+    context: RunContext<'_>,
+) -> Result<RunResult, String> {
+    let RunContext {
+        run_id,
+        app: _,
+        restricted,
+    } = context;
+    let kernel_handle = {
+        let mut kernels = KERNELS
+            .lock()
+            .map_err(|_| "The Lean session is unavailable".to_string())?;
+        match kernels.get(key) {
+            Some((kernel, _, _)) => kernel.clone(),
+            None => {
+                let root = project_dir.map(|dir| dir.to_path_buf());
+                let has_lake = root
+                    .as_ref()
+                    .map(|dir| {
+                        dir.join("lakefile.lean").exists() || dir.join("lakefile.toml").exists()
+                    })
+                    .unwrap_or(false);
+                let mut command = if has_lake {
+                    let mut command = command("lake");
+                    command.args(["env", executable, "--server"]);
+                    command
+                } else {
+                    let mut command = command(executable);
+                    command.arg("--server");
+                    command
+                };
+                if let Some(root) = &root {
+                    command.current_dir(root);
+                }
+                apply_sandbox(&mut command, restricted);
+                let mut kernel = start_session(
+                    command,
+                    &format!("Lean session (`{executable}`)"),
+                    SessionReader::LspFrames,
+                )?;
+
+                // The virtual file never needs to exist on disk: the server
+                // receives its text through didOpen/didChange.
+                let path = std::env::temp_dir().join(format!(
+                    "tau-cell-{}-{}.lean",
+                    std::process::id(),
+                    KERNEL_REQUESTS.fetch_add(1, Ordering::Relaxed)
+                ));
+                let uri = file_uri(&path);
+                let init_id = 1;
+                let initialize = serde_json::json!({
+                    "jsonrpc": "2.0",
+                    "id": init_id,
+                    "method": "initialize",
+                    "params": {
+                        "processId": serde_json::Value::Null,
+                        "clientInfo": { "name": "Tau" },
+                        "rootUri": root.as_ref().map(|dir| file_uri(dir)),
+                        "capabilities": {
+                            "textDocument": {
+                                "publishDiagnostics": { "relatedInformation": true },
+                                "synchronization": { "didSave": false, "willSave": false }
+                            },
+                            "workspace": { "workspaceFolders": false }
+                        }
+                    }
+                });
+                if let Err(error) = write_lsp(&mut kernel.stdin, &initialize) {
+                    kill_kernel(&kernel);
+                    return Err(format!("Could not start the Lean session: {error}"));
+                }
+                let deadline = Duration::from_secs(30);
+                let started = Instant::now();
+                loop {
+                    let remaining = deadline.saturating_sub(started.elapsed());
+                    if remaining.is_zero() {
+                        kill_kernel(&kernel);
+                        return Err("The Lean session did not start within 30 seconds".to_string());
+                    }
+                    match kernel.lines.recv_timeout(remaining) {
+                        Ok(line) => {
+                            let Ok(message) = serde_json::from_str::<serde_json::Value>(&line)
+                            else {
+                                continue;
+                            };
+                            if message["id"].as_i64() == Some(init_id)
+                                && message.get("result").is_some()
+                            {
+                                break;
+                            }
+                        }
+                        Err(_) => {
+                            kill_kernel(&kernel);
+                            return Err("The Lean session exited while starting".to_string());
+                        }
+                    }
+                }
+                let initialized = serde_json::json!({
+                    "jsonrpc": "2.0",
+                    "method": "initialized",
+                    "params": {}
+                });
+                if let Err(error) = write_lsp(&mut kernel.stdin, &initialized) {
+                    kill_kernel(&kernel);
+                    return Err(format!("Could not start the Lean session: {error}"));
+                }
+                kernel.lean = Some(LeanState {
+                    uri,
+                    path: path.to_string_lossy().into_owned(),
+                    version: 0,
+                    opened: false,
+                });
+                let kernel = Arc::new(Mutex::new(kernel));
+                let child = kernel
+                    .lock()
+                    .map_err(|_| "The Lean session is unavailable".to_string())?
+                    .child
+                    .clone();
+                let epoch = KERNEL_EPOCH.load(Ordering::SeqCst);
+                kernels.insert(key.to_string(), (kernel.clone(), child, epoch));
+                kernel
+            }
+        }
+    };
+    let mut kernel = kernel_handle
+        .lock()
+        .map_err(|_| "The Lean session is unavailable".to_string())?;
+
+    // Drop messages left over from the previous run so a stale progress
+    // notification cannot mark this run as finished.
+    while kernel.lines.try_recv().is_ok() {}
+
+    let (uri, path, version, opened) = {
+        let lean = kernel
+            .lean
+            .as_mut()
+            .ok_or_else(|| "The Lean session is unavailable".to_string())?;
+        lean.version += 1;
+        (
+            lean.uri.clone(),
+            lean.path.clone(),
+            lean.version,
+            lean.opened,
+        )
+    };
+    let message = if opened {
+        serde_json::json!({
+            "jsonrpc": "2.0",
+            "method": "textDocument/didChange",
+            "params": {
+                "textDocument": { "uri": &uri, "version": version },
+                "contentChanges": [{ "text": code }]
+            }
+        })
+    } else {
+        if let Some(lean) = kernel.lean.as_mut() {
+            lean.opened = true;
+        }
+        serde_json::json!({
+            "jsonrpc": "2.0",
+            "method": "textDocument/didOpen",
+            "params": {
+                "textDocument": {
+                    "uri": &uri,
+                    "languageId": "lean",
+                    "version": version,
+                    "text": code
+                }
+            }
+        })
+    };
+    if let Err(error) = write_lsp(&mut kernel.stdin, &message) {
+        kill_kernel(&kernel);
+        drop(kernel);
+        drop_kernel(key, &kernel_handle);
+        return Err(format!(
+            "The Lean session ended before the cell could run: {error}"
+        ));
+    }
+
+    let cancelled = Arc::new(AtomicBool::new(false));
+    let process = Arc::new(RunningProcess {
+        child: kernel.child.clone(),
+        cancelled: cancelled.clone(),
+        // The server has no request to acknowledge SIGINT for, so cancel kills
+        // it and the next run starts a fresh session.
+        interruptible: false,
+    });
+    if let Some(id) = run_id {
+        if let Ok(mut running) = RUNNING.lock() {
+            running.insert(id.to_string(), process);
+        }
+    }
+
+    let started = Instant::now();
+    let mut diagnostics: Option<Vec<serde_json::Value>> = None;
+    let mut server_messages = String::new();
+    let mut finished_at: Option<Instant> = None;
+    let mut done = false;
+    let mut timed_out = false;
+    loop {
+        let remaining = limit.saturating_sub(started.elapsed());
+        if remaining.is_zero() {
+            timed_out = true;
+            break;
+        }
+        let wait = match finished_at {
+            Some(at) => {
+                // The final diagnostics are published just after processing
+                // finishes; give the server a short grace period.
+                let grace = Duration::from_secs(2).saturating_sub(at.elapsed());
+                if grace.is_zero() {
+                    done = true;
+                    break;
+                }
+                remaining.min(grace)
+            }
+            None => remaining,
+        };
+        match kernel.lines.recv_timeout(wait) {
+            Ok(line) => {
+                let Ok(message) = serde_json::from_str::<serde_json::Value>(&line) else {
+                    continue;
+                };
+                // The server asks the client to acknowledge requests such as
+                // capability registration and refresh hints.
+                if let Some(id) = message.get("id") {
+                    if message.get("method").is_some() {
+                        let reply = serde_json::json!({
+                            "jsonrpc": "2.0",
+                            "id": id,
+                            "result": serde_json::Value::Null
+                        });
+                        let _ = write_lsp(&mut kernel.stdin, &reply);
+                    }
+                    continue;
+                }
+                let Some(method) = message["method"].as_str() else {
+                    continue;
+                };
+                match method {
+                    "textDocument/publishDiagnostics" => {
+                        let params = &message["params"];
+                        if params["uri"].as_str() != Some(uri.as_str()) {
+                            continue;
+                        }
+                        if let Some(received) = params["version"].as_i64() {
+                            if received != version {
+                                continue;
+                            }
+                        }
+                        diagnostics = params["diagnostics"]
+                            .as_array()
+                            .cloned()
+                            .or(Some(Vec::new()));
+                        if finished_at.is_some() {
+                            done = true;
+                            break;
+                        }
+                    }
+                    "$/lean/fileProgress" => {
+                        let params = &message["params"];
+                        let document = &params["textDocument"];
+                        if document["uri"].as_str() != Some(uri.as_str()) {
+                            continue;
+                        }
+                        if let Some(received) = document["version"].as_i64() {
+                            if received != version {
+                                continue;
+                            }
+                        }
+                        let finished = params["processing"]
+                            .as_array()
+                            .map(|processing| processing.is_empty())
+                            .unwrap_or(false);
+                        if finished && finished_at.is_none() {
+                            finished_at = Some(Instant::now());
+                        }
+                    }
+                    "window/showMessage" | "window/logMessage" => {
+                        if let Some(text) = message["params"]["message"].as_str() {
+                            if !text.is_empty() {
+                                server_messages.push_str(text);
+                                server_messages.push('\n');
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            Err(RecvTimeoutError::Timeout) => {
+                if finished_at.is_some() {
+                    done = true;
+                } else {
+                    timed_out = true;
+                }
+                break;
+            }
+            Err(RecvTimeoutError::Disconnected) => break,
+        }
+    }
+
+    if let Some(id) = run_id {
+        if let Ok(mut running) = RUNNING.lock() {
+            running.remove(id);
+        }
+    }
+
+    let was_cancelled = cancelled.load(Ordering::SeqCst);
+    if done && !was_cancelled {
+        let diagnostics = diagnostics.unwrap_or_default();
+        let success = !diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic["severity"].as_i64() == Some(1));
+        return Ok(RunResult::new(
+            format_lean_diagnostics(&diagnostics, &path),
+            server_messages,
+            success,
+            false,
+        ));
+    }
+
+    kill_kernel(&kernel);
+    let log = kernel
+        .stderr_log
+        .lock()
+        .map(|log| log.clone())
+        .unwrap_or_default();
+    drop(kernel);
+    drop_kernel(key, &kernel_handle);
+
+    let mut stderr = String::new();
+    if was_cancelled {
+        stderr.push_str("Execution cancelled; the Lean session was restarted.");
+    } else if timed_out {
+        stderr.push_str(&format!(
+            "Execution timed out after {} second(s); the Lean session was restarted.",
+            limit.as_secs()
+        ));
+    } else {
+        stderr.push_str("The Lean session ended unexpectedly.");
+        if !log.trim().is_empty() {
+            stderr.push_str("\n\n");
+            stderr.push_str(log.trim());
+        }
+    }
+    let mut result = RunResult::new(String::new(), stderr, false, timed_out);
+    result.cancelled = was_cancelled;
+    Ok(result)
+}
+
 #[tauri::command]
 fn run_lean(
     code: String,
@@ -1299,64 +1774,51 @@ fn run_lean(
     project_dir: Option<String>,
     timeout_secs: Option<u64>,
     run_id: Option<String>,
+    session: Option<String>,
     app: tauri::AppHandle,
     restricted: Option<bool>,
 ) -> Result<RunResult, String> {
     let bin = resolve_executable(executable, "lean");
     check_executable(&bin)?;
-
-    let mut file = tempfile::Builder::new()
-        .prefix("tau-")
-        .suffix(".lean")
-        .tempfile()
-        .map_err(|error| format!("Could not create a temporary Lean file: {error}"))?;
-    file.write_all(code.as_bytes())
-        .and_then(|_| file.flush())
-        .map_err(|error| format!("Could not write the temporary Lean file: {error}"))?;
-    let path = file.path().to_path_buf();
-    let project_dir = project_dir.filter(|value| !value.trim().is_empty());
+    let project_dir = project_dir
+        .filter(|value| !value.trim().is_empty())
+        .map(|value| PathBuf::from(value.trim()));
+    if let Some(root) = &project_dir {
+        if !root.is_dir() {
+            return Err(format!(
+                "Lean project directory does not exist: {}",
+                root.display()
+            ));
+        }
+    }
     let has_project = project_dir.is_some();
-
-    let command = match project_dir {
-        Some(dir) => {
-            let root = PathBuf::from(dir.trim());
-            if !root.is_dir() {
-                return Err(format!(
-                    "Lean project directory does not exist: {}",
-                    root.display()
-                ));
-            }
-            if root.join("lakefile.lean").exists() || root.join("lakefile.toml").exists() {
-                let mut command = command("lake");
-                command.current_dir(&root).arg("env").arg(&bin).arg(&path);
-                command
-            } else {
-                let mut command = command(&bin);
-                command.current_dir(&root).arg(&path);
-                command
-            }
-        }
-        None => {
-            let mut command = command(&bin);
-            command.arg(&path);
-            command
-        }
-    };
-
-    // The temporary file stays alive until the command has finished reading it.
-    let mut command = command;
-    apply_sandbox(&mut command, restricted);
-    let mut result = run_command(
-        command,
+    let key = format!(
+        "{}:lean:{}:{}:{}",
+        session.as_deref().unwrap_or("default"),
+        bin,
+        project_dir
+            .as_ref()
+            .map(|dir| dir.display().to_string())
+            .unwrap_or_default(),
+        restricted.unwrap_or(false)
+    );
+    let mut result = run_in_lean_session(
+        &key,
+        &bin,
+        project_dir.as_deref(),
+        &code,
         execution_timeout(timeout_secs),
-        run_id.as_deref(),
-        Some(&app),
+        RunContext {
+            run_id: run_id.as_deref(),
+            app: Some(&app),
+            restricted,
+        },
     )
     .map_err(|error| {
-            format!(
-                "Could not start Lean (`{bin}`). Check the Lean installation and project settings. Details: {error}"
-            )
-        })?;
+        format!(
+            "Could not start Lean (`{bin}`). Check the Lean installation and project settings. Details: {error}"
+        )
+    })?;
 
     if !result.success && !result.cancelled && !has_project && code.contains("import Mathlib") {
         result.stderr.push_str(
@@ -1594,6 +2056,7 @@ fn run_in_raw_session(
                 let kernel = Arc::new(Mutex::new(start_session(
                     command,
                     &format!("{label} session (`{executable}`)"),
+                    SessionReader::Lines,
                 )?));
                 let child = kernel
                     .lock()
@@ -2635,6 +3098,96 @@ mod tests {
         stop_test_kernel(&key);
         assert!(second.success, "{}", second.stderr);
         assert!(second.stdout.contains("83"), "{}", second.stdout);
+    }
+
+    #[cfg(unix)]
+    fn session_pid(key: &str) -> Option<u32> {
+        let kernels = KERNELS.lock().ok()?;
+        let (_, child, _) = kernels.get(key)?;
+        let child = child.lock().ok()?;
+        Some(child.id())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn lean_session_keeps_definitions_between_runs() {
+        if !runtime_available("lean") {
+            return;
+        }
+        let key = format!("test-lean-continuity-{}", std::process::id());
+        let first = run_in_lean_session(
+            &key,
+            "lean",
+            None,
+            "def x := 41",
+            Duration::from_secs(60),
+            RunContext {
+                run_id: None,
+                app: None,
+                restricted: None,
+            },
+        )
+        .expect("lean should start");
+        assert!(
+            first.success,
+            "stdout: {:?} stderr: {:?}",
+            first.stdout, first.stderr
+        );
+        let pid_after_first = session_pid(&key);
+        let second = run_in_lean_session(
+            &key,
+            "lean",
+            None,
+            "def x := 41\n#eval x + 1",
+            Duration::from_secs(60),
+            RunContext {
+                run_id: None,
+                app: None,
+                restricted: None,
+            },
+        )
+        .expect("lean should respond");
+        let broken = run_in_lean_session(
+            &key,
+            "lean",
+            None,
+            "def x := 41\nexample : 1 = 2 := rfl",
+            Duration::from_secs(60),
+            RunContext {
+                run_id: None,
+                app: None,
+                restricted: None,
+            },
+        )
+        .expect("lean should report the error");
+        assert_eq!(
+            session_pid(&key),
+            pid_after_first,
+            "the Lean server should be reused"
+        );
+        stop_test_kernel(&key);
+        assert!(
+            second.success,
+            "stdout: {:?} stderr: {:?}",
+            second.stdout, second.stderr
+        );
+        assert!(
+            second.stdout.contains("42"),
+            "stdout: {:?} stderr: {:?}",
+            second.stdout,
+            second.stderr
+        );
+        assert!(
+            !broken.success,
+            "stdout: {:?} stderr: {:?}",
+            broken.stdout, broken.stderr
+        );
+        assert!(
+            broken.stdout.contains("error"),
+            "stdout: {:?} stderr: {:?}",
+            broken.stdout,
+            broken.stderr
+        );
     }
 
     #[cfg(unix)]
