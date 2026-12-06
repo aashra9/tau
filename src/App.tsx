@@ -3,6 +3,8 @@ import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { open as openDialog, save as saveDialog } from '@tauri-apps/plugin-dialog';
+import { check as checkForUpdate } from '@tauri-apps/plugin-updater';
+import { relaunch } from '@tauri-apps/plugin-process';
 import {
   BookOpen,
   ClipboardCopy,
@@ -22,6 +24,7 @@ import {
   Plus,
   Printer,
   Redo2,
+  RefreshCw,
   RotateCcw,
   Rows3,
   Search,
@@ -88,6 +91,7 @@ import { wrapLatexDocument } from './lib/latex';
 import { documentToMarkdown, type MarkdownExportOptions } from './lib/exportMarkdown';
 import { STARTER_TEMPLATES, type StarterTemplate } from './lib/templates';
 import { clearDraft, loadDraft, saveDraft, type Draft } from './lib/draft';
+import { APP_VERSION } from './lib/version';
 import type {
   Cell,
   CellKind,
@@ -353,6 +357,38 @@ export default function App() {
     setSettingsTab(tab);
     setShowSettings(true);
   }, []);
+
+  const checkForUpdates = useCallback(async () => {
+    if (!IN_TAURI) {
+      setNotice({
+        message: 'Update checks are only available in the desktop app',
+        tone: 'info',
+      });
+      return;
+    }
+    try {
+      setNotice({ message: 'Checking for updates…', tone: 'info' });
+      const update = await checkForUpdate();
+      if (!update) {
+        setNotice({ message: `Tau ${APP_VERSION} is up to date`, tone: 'success' });
+        return;
+      }
+      const install = await askConfirm({
+        title: `Install Tau ${update.version}?`,
+        message: `You have ${APP_VERSION}. Tau ${update.version} will download now; the app restarts when it is ready.`,
+        confirmLabel: 'Install update',
+      });
+      if (!install) {
+        setNotice({ message: `Update to ${update.version} skipped`, tone: 'info' });
+        return;
+      }
+      setNotice({ message: `Downloading Tau ${update.version}…`, tone: 'info' });
+      await update.downloadAndInstall();
+      await relaunch();
+    } catch (error) {
+      setNotice({ message: `Update check failed: ${error}`, tone: 'error' });
+    }
+  }, [askConfirm]);
 
   const registerCard = useCallback((id: string, node: HTMLElement | null) => {
     if (node) {
@@ -2130,7 +2166,7 @@ export default function App() {
           }`;
         const text = [
           'Tau diagnostics',
-          `Version: 0.1.0`,
+          `Version: ${APP_VERSION}`,
           `Desktop app: ${IN_TAURI ? 'yes' : 'no'}`,
           `Platform: ${navigator.userAgent}`,
           `Document: ${filePath || 'untitled'}`,
@@ -2331,6 +2367,14 @@ export default function App() {
       icon: <Settings2 size={13} />,
       run: () => openSettings(),
     },
+    {
+      id: 'check-updates',
+      label: 'Check for updates',
+      group: 'Workspace',
+      keywords: 'version upgrade release',
+      icon: <RefreshCw size={13} />,
+      run: () => void checkForUpdates(),
+    },
     ...doc.cells.map((cell, index) => ({
       id: `cell-${cell.id}`,
       label: `Go to cell #${index + 1} · ${CELL_LABELS[cell.kind]}`,
@@ -2495,6 +2539,14 @@ export default function App() {
               <Settings2 size={14} />
               {!sidebarCollapsed && <span>Runtime settings</span>}
             </button>
+            <button
+              type="button"
+              onClick={() => void checkForUpdates()}
+              title="Check for updates"
+            >
+              <RefreshCw size={14} />
+              {!sidebarCollapsed && <span>Check for updates</span>}
+            </button>
           </div>
         </section>
 
@@ -2524,7 +2576,7 @@ export default function App() {
               <br />
               <kbd>?</kbd> all shortcuts
             </button>
-            <span className="side-version">TAU 0.1.0 · LOCAL-FIRST</span>
+            <span className="side-version">TAU {APP_VERSION} · LOCAL-FIRST</span>
             <div
               className="sidebar-resizer"
               role="separator"
@@ -2948,7 +3000,7 @@ export default function App() {
                   <i className="dot green" /> Autosave
                 </span>
               )}
-              <span>TAU 0.1.0 · OFFLINE-FIRST</span>
+              <span>TAU {APP_VERSION} · OFFLINE-FIRST</span>
             </span>
           </div>
         </main>

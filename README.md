@@ -32,8 +32,10 @@ npm run tauri dev
 Build a macOS app bundle:
 
 ```bash
-npm run tauri build
+TAURI_SIGNING_PRIVATE_KEY="$HOME/.tauri/tau-updater.key" npm run tauri build
 ```
+
+The updater key is needed because release builds also produce signed updater artifacts; it lives outside the repository and must never be committed.
 
 The `.app` / installer output is placed under `src-tauri/target/release/bundle/`. Launch the built app with:
 
@@ -51,6 +53,23 @@ npm run check       # TypeScript + cargo check
 npm run test:rust   # Rust unit tests (timeouts, command execution)
 npm run test:lib    # Pure TypeScript helpers (needs Node 22.6+ for type stripping)
 ```
+
+## Releases and updates
+
+Tau is distributed for free through GitHub Releases. The macOS build is unsigned and not notarized (Apple notarization requires a paid Developer Program membership), so macOS may block the first launch. Approve it once with either:
+
+- Right-click (Control-click) `Tau.app` → **Open** → **Open**, or
+- **System Settings → Privacy & Security → Open Anyway**, or
+- `xattr -dr com.apple.quarantine /Applications/Tau.app`
+
+Updates are checked from the app (**⌘K → Check for updates**, or the left pane) against `https://github.com/aashra9/tau/releases/latest/download/latest.json`. Update bundles are verified with a Tauri updater key (free), not an Apple certificate.
+
+To publish a release:
+
+1. Bump the version in `package.json`, `src-tauri/Cargo.toml`, and `src-tauri/tauri.conf.json`.
+2. Add the updater private key (`~/.tauri/tau-updater.key`) as the `TAURI_SIGNING_PRIVATE_KEY` GitHub secret. The generated key has no password; add `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` if you regenerate it with one.
+3. Tag and push (`git tag v1.2.1 && git push origin v1.2.1`), or run the **Release** workflow manually.
+4. Publish the draft release the workflow creates. `latest.json` must be attached to the latest published release for update checks to find it.
 
 ## Using Tau
 

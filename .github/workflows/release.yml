@@ -36,6 +36,9 @@ jobs:
           APPLE_ID: ${{ secrets.APPLE_ID }}
           APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          # Signs the updater bundle with the free Tauri updater key.
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         with:
           tagName: ${{ github.ref_name }}
           releaseName: 'Tau ${{ github.ref_name }}'
@@ -46,15 +49,21 @@ jobs:
   checksums:
     needs: macos
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
-      - uses: actions/download-artifact@v4
-        with:
-          path: artifacts
-      - run: |
-          find artifacts -type f \( -name '*.dmg' -o -name '*.app.tar.gz' \) -print0 \
+      - uses: actions/checkout@v4
+      - name: Checksum the uploaded release assets
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          mkdir -p artifacts
+          gh release download "$GITHUB_REF_NAME" --dir artifacts \
+            --pattern '*.dmg' --pattern '*.app.tar.gz'
+          cd artifacts
+          find . -type f \( -name '*.dmg' -o -name '*.app.tar.gz' \) -print0 \
             | sort -z \
-            | xargs -0 -r sha256sum > SHA256SUMS.txt
+            | xargs -0 -r sha256sum > ../SHA256SUMS.txt
+          cd ..
           test -s SHA256SUMS.txt
-      - uses: softprops/action-gh-release@v2
-        with:
-          files: SHA256SUMS.txt
+          gh release upload "$GITHUB_REF_NAME" SHA256SUMS.txt --clobber

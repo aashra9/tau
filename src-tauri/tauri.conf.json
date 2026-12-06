@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "Tau",
-  "version": "0.1.0",
+  "version": "1.2.1",
   "identifier": "ca.ahmedashraf.tau",
   "build": {
     "beforeDevCommand": "npm run dev",
@@ -29,6 +29,7 @@
     "targets": "all",
     "category": "DeveloperTool",
     "shortDescription": "A local mathematical research notebook",
+    "createUpdaterArtifacts": true,
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",
@@ -36,5 +37,13 @@
       "icons/icon.icns",
       "icons/icon.ico"
     ]
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEZGQzVFMEY0RkQzM0FERjMKUldUenJUUDk5T0RGLzNrRFM2QjZiWE00WE1OaUJoQjBBUjBGRUo5cFJQNXlZblZoZGpsZ0RFYm0K",
+      "endpoints": [
+        "https://github.com/aashra9/tau/releases/latest/download/latest.json"
+      ]
+    }
   }
 }

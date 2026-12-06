@@ -53,6 +53,16 @@ Missing optional runtimes are fine. Tau still works for Text, Markdown, and LaTe
 
 ## 2. Run the app
 
+### Install the downloaded app
+
+The macOS build is distributed for free through GitHub Releases. It is unsigned and not notarized (Apple notarization requires a paid Developer Program membership), so macOS may block the first launch. Approve it once with either:
+
+- Right-click (Control-click) `Tau.app` → **Open** → **Open**, or
+- **System Settings → Privacy & Security → Open Anyway**, or
+- `xattr -dr com.apple.quarantine /Applications/Tau.app`
+
+Use **⌘K → Check for updates** (or the left pane) to install newer versions. Updates are signed with a free Tauri updater key, so no Apple enrollment is needed.
+
 ### Development mode
 
 From the repository root:
@@ -69,8 +79,10 @@ The first Rust build can take several minutes. Later launches are much faster.
 ### Production build
 
 ```bash
-npm run tauri build
+TAURI_SIGNING_PRIVATE_KEY="$HOME/.tauri/tau-updater.key" npm run tauri build
 ```
+
+The updater key is required because release builds also produce signed updater artifacts. The key lives outside the repository at `~/.tauri/tau-updater.key`; never commit it.
 
 The macOS app and installer are written under:
 
@@ -82,7 +94,7 @@ A typical macOS output looks like:
 
 ```text
 src-tauri/target/release/bundle/macos/Tau.app
-src-tauri/target/release/bundle/dmg/Tau_0.1.0_aarch64.dmg
+src-tauri/target/release/bundle/dmg/Tau_1.2.1_aarch64.dmg
 ```
 
 Open the built app with:
