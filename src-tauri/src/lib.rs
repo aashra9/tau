@@ -1069,6 +1069,62 @@ fn clear_pdf_exports() {
     }
 }
 
+/// Parse the process id out of a `tau-export-<pid>-<stamp>.pdf` filename.
+fn export_pid(name: &str) -> Option<u32> {
+    name.strip_prefix("tau-export-")?
+        .split('-')
+        .next()?
+        .parse()
+        .ok()
+}
+
+/// Whether a process with this id currently exists.
+#[cfg(unix)]
+fn process_is_alive(pid: u32) -> bool {
+    let Ok(pid) = libc::pid_t::try_from(pid) else {
+        return false;
+    };
+    // Signal 0 performs existence and permission checks without sending a
+    // signal. EPERM still means the process exists, just under another user.
+    let result = unsafe { libc::kill(pid, 0) };
+    result == 0 || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
+}
+
+#[cfg(not(unix))]
+fn process_is_alive(_pid: u32) -> bool {
+    // There is no portable liveness check here, so leave other files alone.
+    true
+}
+
+/// Remove PDFs left in `dir` by earlier runs that crashed before their exit
+/// cleanup could run. Exports belonging to a live Tau process are kept so a
+/// second window does not delete the first one's PDF.
+fn sweep_stale_pdf_exports_in(dir: &std::path::Path) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let Some(name) = name.to_str() else {
+            continue;
+        };
+        if !name.starts_with("tau-export-") || !name.ends_with(".pdf") {
+            continue;
+        }
+        match export_pid(name) {
+            Some(pid) if pid == std::process::id() => continue,
+            Some(pid) if process_is_alive(pid) => continue,
+            _ => {
+                let _ = std::fs::remove_file(entry.path());
+            }
+        }
+    }
+}
+
+fn sweep_stale_pdf_exports() {
+    sweep_stale_pdf_exports_in(&std::env::temp_dir());
+}
+
 #[tauri::command]
 fn compile_latex(
     source: String,
@@ -1388,6 +1444,10 @@ fn open_path(path: String) -> Result<(), String> {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    // Clean up PDFs stranded in the temp directory by an earlier crash before
+    // this process starts tracking its own exports.
+    sweep_stale_pdf_exports();
+
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .invoke_handler(tauri::generate_handler![
@@ -1721,6 +1781,35 @@ mod tests {
 
         clear_pdf_exports();
         assert!(!second.exists(), "exit cleanup should remove exports");
+    }
+
+    #[test]
+    fn parses_export_pids() {
+        assert_eq!(export_pid("tau-export-4321-1700000000.pdf"), Some(4321));
+        assert_eq!(export_pid("tau-export-notanumber-1.pdf"), None);
+        assert_eq!(export_pid("notes.pdf"), None);
+        assert_eq!(export_pid("tau-export-.pdf"), None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn sweep_removes_stale_pdf_exports_but_keeps_live_ones() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        // A pid above the usual macOS/Linux pid_max is guaranteed to be dead.
+        let stale = dir.path().join("tau-export-2000000000-1.pdf");
+        let live = dir
+            .path()
+            .join(format!("tau-export-{}-1.pdf", std::process::id()));
+        let unrelated = dir.path().join("notes.pdf");
+        std::fs::write(&stale, b"stale").expect("stale export");
+        std::fs::write(&live, b"live").expect("live export");
+        std::fs::write(&unrelated, b"keep").expect("unrelated file");
+
+        sweep_stale_pdf_exports_in(dir.path());
+
+        assert!(!stale.exists(), "stale exports from crashed runs are removed");
+        assert!(live.exists(), "the current process's export is kept");
+        assert!(unrelated.exists(), "unrelated files are left alone");
     }
 
     #[cfg(unix)]
