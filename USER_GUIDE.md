@@ -117,7 +117,7 @@ npm run build       # frontend production build
 2. Open **Settings** from the left pane (or click any runtime row).
 3. Set the executable paths for the runtimes you use. For Mathlib, also set the **Lean project directory** with the folder button or by typing the path. The line below the field shows whether Tau is in **Core Lean mode** or using a **Lake project**, and whether Mathlib was detected.
 4. Close Settings. The runtime rows in the left pane update automatically.
-5. Start from the **Start with** panel (proof sketch, calculation, ideal, polytope, script, notes), load the **Example notebook**, or type in the first cell. Then use **Run** for SageMath/Python/Macaulay2/Polymake/Oscar/Z3/Dafny/Lean or **Compile** for LaTeX.
+5. Start from the **Start with** panel (proof sketch, calculation, ideal, polytope, Oscar, SMT solver, verified method, script, notes), load the **Example notebook**, or type in the first cell. Then use **Run** for SageMath/Python/Macaulay2/Polymake/Oscar/Z3/Dafny/Lean or **Compile** for LaTeX.
 6. Save with **Save** or `⌘S`.
 
 Runtime settings are remembered on this device.

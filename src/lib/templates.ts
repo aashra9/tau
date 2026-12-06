@@ -55,6 +55,14 @@ export const STARTER_TEMPLATES: readonly StarterTemplate[] = [
       '(declare-const x Int)\n(assert (> x 3))\n(assert (< x 6))\n(check-sat)\n(get-model)',
   },
   {
+    id: 'dafny',
+    title: 'Verified method',
+    description: 'Prove a method contract with Dafny.',
+    kind: 'dafny',
+    source:
+      'method Inc(x: int) returns (y: int)\n  ensures y == x + 1\n{\n  y := x + 1;\n}',
+  },
+  {
     id: 'script',
     title: 'Script',
     description: 'Start a small Python program.',

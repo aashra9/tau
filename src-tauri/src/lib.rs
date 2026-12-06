@@ -2917,6 +2917,20 @@ mod tests {
         )
         .expect("dafny should run");
         assert!(result.success, "{} {}", result.stdout, result.stderr);
+
+        let broken = run_source_file(
+            "method Bad(x: int) returns (y: int)\n  ensures y > x\n{\n  y := x;\n}",
+            ".dfy",
+            "Dafny",
+            "dafny",
+            &["verify"],
+            Some(120),
+            None,
+            None,
+            None,
+        )
+        .expect("dafny should report the failure");
+        assert!(!broken.success, "{}", broken.stdout);
     }
 
     #[cfg(unix)]
