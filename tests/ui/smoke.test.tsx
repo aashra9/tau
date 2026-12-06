@@ -154,4 +154,18 @@ describe('cell displays', () => {
     expect(image.src.startsWith('data:image/png;base64,')).toBe(true);
     expect(document.querySelector('.output-latex .katex')).toBeTruthy();
   });
+
+  it('renders interactive HTML displays in a sandboxed iframe', () => {
+    renderCell({
+      id: 'h',
+      kind: 'sage',
+      source: 'P = polytopes.cube()\nP.show()',
+      output: '',
+      displays: [{ mime: 'text/html', data: '<html><body>scene</body></html>' }],
+    });
+    const frame = screen.getByTitle('Interactive output') as HTMLIFrameElement;
+    expect(frame.tagName).toBe('IFRAME');
+    expect(frame.getAttribute('sandbox')).toBe('allow-scripts');
+    expect(frame.src.startsWith('blob:')).toBe(true);
+  });
 });

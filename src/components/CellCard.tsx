@@ -108,6 +108,30 @@ function formatDuration(ms: number): string {
   return `${minutes}m ${seconds}s`;
 }
 
+/**
+ * Rich HTML output (for example an interactive Sage 3D scene) runs in a
+ * sandboxed iframe. A blob URL is used instead of `srcDoc` so the document
+ * does not inherit the app's CSP, while the sandbox keeps it from touching
+ * the app or its Tauri APIs.
+ */
+function HtmlDisplay({ html }: { html: string }) {
+  const [url, setUrl] = useState('');
+  useEffect(() => {
+    const blobUrl = URL.createObjectURL(new Blob([html], { type: 'text/html' }));
+    setUrl(blobUrl);
+    return () => URL.revokeObjectURL(blobUrl);
+  }, [html]);
+  if (!url) return null;
+  return (
+    <iframe
+      className="output-html"
+      title="Interactive output"
+      sandbox="allow-scripts"
+      src={url}
+    />
+  );
+}
+
 function CellCardComponent({
   cell,
   index,
@@ -1009,6 +1033,8 @@ function CellCardComponent({
                     alt="Cell output"
                     src={`data:image/png;base64,${display.data}`}
                   />
+                ) : display.mime === 'text/html' ? (
+                  <HtmlDisplay key={`display-${displayIndex}`} html={display.data} />
                 ) : display.mime === 'text/latex' ? (
                   <div key={`display-${displayIndex}`} className="output-latex">
                     <LatexPreview source={`\\[${display.data}\\]`} />

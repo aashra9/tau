@@ -511,10 +511,50 @@ for _line in _requests:
 
 /// Sage setup: import the Sage library, use its preparser, and route
 /// `show()` and the rich display manager through Tau's display channel so
-/// plots become images and math becomes rendered LaTeX instead of plain text.
+/// plots become images or interactive 3D scenes and math becomes rendered
+/// LaTeX instead of plain text.
 const SAGE_PREAMBLE: &str = r#"
 exec('from sage.all import *', _namespace)
 from sage.repl.preparse import preparse as _preparse
+
+_tau_threejs_source = None
+
+def _tau_threejs_source_code():
+    global _tau_threejs_source
+    if _tau_threejs_source is not None:
+        return _tau_threejs_source
+    import glob
+    from sage.env import SAGE_SHARE, SAGE_LOCAL
+    _tau_threejs_source = ''
+    for _root in (SAGE_SHARE, os.path.join(SAGE_LOCAL, 'share')):
+        _matches = glob.glob(os.path.join(_root, 'threejs-sage', '*', 'three.min.js'))
+        for _name in sorted(_matches, reverse=True):
+            try:
+                with open(_name, 'r', encoding='utf-8') as _file:
+                    _tau_threejs_source = _file.read().replace('</script', '<\\/script')
+            except OSError:
+                continue
+            if _tau_threejs_source:
+                return _tau_threejs_source
+    return _tau_threejs_source
+
+def _tau_threejs_html(_obj):
+    import re
+    try:
+        _html = _obj._rich_repr_threejs(online=True).html.get_str()
+    except Exception:
+        return None
+    _source = _tau_threejs_source_code()
+    if not _source:
+        return None
+    _inlined = re.sub(
+        r'<script[^>]*src=["\'][^"\']*three(?:\.min)?\.js["\'][^>]*>\s*</script>',
+        lambda _match: '<script>' + _source + '</script>',
+        _html,
+    )
+    if _inlined == _html:
+        return None
+    return _inlined
 
 def _tau_render(_obj, **_options):
     import base64, tempfile
@@ -524,6 +564,11 @@ def _tau_render(_obj, **_options):
     if isinstance(_obj, (list, tuple)):
         _results = [_tau_render(_item, **_options) for _item in _obj]
         return bool(_results) and all(_results)
+    if isinstance(_obj, Graphics3d) and _options.get('viewer', 'threejs') == 'threejs':
+        _html = _tau_threejs_html(_obj)
+        if _html:
+            _tau_display('text/html', _html)
+            return True
     if isinstance(_obj, (Graphics, Graphics3d)):
         _fd, _name = tempfile.mkstemp(suffix='.png')
         os.close(_fd)
@@ -1968,14 +2013,21 @@ mod tests {
         stop_test_kernel(key);
         assert!(result.success, "{}", result.stderr);
         assert!(result.stdout.contains("plain text"), "{}", result.stdout);
-        let images = result
-            .displays
-            .iter()
-            .filter(|display| display.mime == "image/png" && !display.data.is_empty())
-            .count();
         assert!(
-            images >= 2,
-            "expected a plot image from show() and P.show(), got {images}"
+            result
+                .displays
+                .iter()
+                .any(|display| display.mime == "image/png" && !display.data.is_empty()),
+            "missing 2D plot image"
+        );
+        assert!(
+            result
+                .displays
+                .iter()
+                .any(|display| display.mime == "text/html"
+                    && display.data.contains("THREE")
+                    && !display.data.contains("cdn.jsdelivr.net")),
+            "missing self-contained interactive 3D scene"
         );
         assert!(
             result

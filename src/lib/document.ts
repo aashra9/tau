@@ -67,7 +67,7 @@ export const MAX_CELL_OUTPUT_CHARS = 2_000_000;
 export const MAX_DOCUMENT_TITLE_CHARS = 500;
 /** Saved rich displays per cell are bounded like text output. */
 export const MAX_CELL_DISPLAYS = 32;
-const DISPLAY_MIMES: ReadonlySet<string> = new Set(['image/png', 'text/latex']);
+const DISPLAY_MIMES: ReadonlySet<string> = new Set(['image/png', 'text/latex', 'text/html']);
 
 let idCounter = 0;
 

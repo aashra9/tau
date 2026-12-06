@@ -91,7 +91,7 @@ Then set the project directory in Settings and wait for the runtime check to ref
 
 ## SageMath
 
-The default executable is `sage`. If installed with MacPorts or Homebrew and not on the app's PATH, set the full executable path in Settings (for example `/opt/local/bin/sage` or `/opt/homebrew/bin/sage`). `show()` renders plots as images and mathematical objects as typeset LaTeX in the cell output.
+The default executable is `sage`. If installed with MacPorts or Homebrew and not on the app's PATH, set the full executable path in Settings (for example `/opt/local/bin/sage` or `/opt/homebrew/bin/sage`). `show()` renders plots in the cell output: 2D plots as images, 3D plots as interactive scenes you can rotate and zoom, and mathematical objects as typeset LaTeX.
 
 ## Python
 

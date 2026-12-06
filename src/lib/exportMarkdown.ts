@@ -57,6 +57,8 @@ export function cellToMarkdown(cell: Cell, options: MarkdownExportOptions = {}):
         parts.push(`$$${display.data}$$`);
       } else if (display.mime === 'image/png') {
         parts.push(`![output](data:image/png;base64,${display.data})`);
+      } else if (display.mime === 'text/html') {
+        parts.push('*[Interactive 3D output is only available in Tau.]*');
       }
     }
   }

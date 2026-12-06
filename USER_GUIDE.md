@@ -236,7 +236,7 @@ print("Rank:", M.rank())
 
 Click **Run** or press `⇧↵` (or `⌘↵`). Tau runs Sage in a persistent session (with the Sage preparser) and shows stdout/stderr in the cell's output panel. Variables and functions persist between cells and between runs in the same notebook. Use **Restart code session** in the palette to clear them.
 
-`show()` is rendered: 2D and 3D plots appear as images in the output panel, and mathematical objects appear as typeset LaTeX.
+`show()` is rendered: 2D plots appear as images, 3D plots appear as interactive scenes (drag to rotate, scroll to zoom), and mathematical objects appear as typeset LaTeX.
 
 ### Python cells
 
