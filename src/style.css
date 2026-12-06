@@ -103,6 +103,8 @@
   --icon-z3-fg: #9ec7b8;
   --icon-dafny-bg: #31322a;
   --icon-dafny-fg: #c9c98f;
+  --icon-verilog-bg: #332a2d;
+  --icon-verilog-fg: #e0a4b0;
   --icon-lean-bg: #2c3342;
   --icon-lean-fg: #9db7e8;
   --icon-python-bg: #26343a;
@@ -217,6 +219,8 @@
   --icon-z3-fg: #2f6a58;
   --icon-dafny-bg: #efe9cf;
   --icon-dafny-fg: #6f6826;
+  --icon-verilog-bg: #f6e2e6;
+  --icon-verilog-fg: #9c4155;
   --icon-lean-bg: #dde5f5;
   --icon-lean-fg: #3f5d99;
   --icon-python-bg: #d8e9ef;
@@ -414,6 +418,10 @@ body {
 .kind-icon.dafny {
   background: var(--icon-dafny-bg);
   color: var(--icon-dafny-fg);
+}
+.kind-icon.verilog {
+  background: var(--icon-verilog-bg);
+  color: var(--icon-verilog-fg);
 }
 .kind-icon.lean {
   background: var(--icon-lean-bg);
@@ -1973,6 +1981,9 @@ a:focus-visible {
 }
 :is(.notebook-cell, .outline-entry).kind-dafny {
   --kind-accent: var(--icon-dafny-fg);
+}
+:is(.notebook-cell, .outline-entry).kind-verilog {
+  --kind-accent: var(--icon-verilog-fg);
 }
 :is(.notebook-cell, .outline-entry).kind-python {
   --kind-accent: var(--icon-python-fg);

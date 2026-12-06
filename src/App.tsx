@@ -162,6 +162,7 @@ export default function App() {
     z3: false,
     lean: false,
     dafny: false,
+    verilog: false,
     mathlib: false,
     pdflatex: false,
   });
@@ -497,6 +498,7 @@ export default function App() {
         z3: settings.z3Path,
         lean: settings.leanPath,
         dafny: settings.dafnyPath,
+        verilog: settings.iverilogPath,
         leanProject: settings.leanProject,
         pdflatex: settings.latexPath,
       })
@@ -511,6 +513,7 @@ export default function App() {
             z3: false,
             lean: false,
             dafny: false,
+            verilog: false,
             mathlib: false,
             pdflatex: false,
           }),
@@ -526,6 +529,7 @@ export default function App() {
     settings.z3Path,
     settings.leanPath,
     settings.dafnyPath,
+    settings.iverilogPath,
     settings.leanProject,
     settings.latexPath,
   ]);
@@ -746,13 +750,29 @@ export default function App() {
             session,
             restricted: settings.restrictedNetwork,
           });
-        } else if (cell.kind === 'dafny') {
+        } else if (cell.kind === 'dafny' || cell.kind === 'verilog') {
+          // One-shot runtimes without a REPL: earlier successful, unchanged
+          // cells of the same kind are prepended as context.
+          const script =
+            cell.kind === 'dafny'
+              ? {
+                  command: 'run_dafny',
+                  executable: settings.dafnyPath,
+                  label: 'Dafny',
+                  verb: 'verified',
+                }
+              : {
+                  command: 'run_verilog',
+                  executable: settings.iverilogPath,
+                  label: 'Verilog',
+                  verb: 'simulated',
+                };
           const cells = docRef.current.cells;
           const position = cells.findIndex((entry) => entry.id === cell.id);
           const previous: string[] = [];
           let contextTruncated = false;
           for (const entry of cells.slice(0, Math.max(position, 0))) {
-            if (entry.kind !== 'dafny' || !entry.source.trim()) continue;
+            if (entry.kind !== cell.kind || !entry.source.trim()) continue;
             const usable =
               entry.status === 'ok' && runSourcesRef.current[entry.id] === entry.source;
             if (!usable) {
@@ -764,15 +784,15 @@ export default function App() {
           const merged = mergeScriptSources(previous, cell.source);
           if (merged.included > 0 || contextTruncated) {
             contextInfo = {
-              label: 'Dafny',
-              verb: 'verified',
+              label: script.label,
+              verb: script.verb,
               included: merged.included,
               truncated: contextTruncated,
             };
           }
-          result = await invoke<RunResult>('run_dafny', {
+          result = await invoke<RunResult>(script.command, {
             code: merged.code,
-            executable: settings.dafnyPath,
+            executable: script.executable,
             timeoutSecs: settings.timeoutSecs,
             runId,
             restricted: settings.restrictedNetwork,
@@ -1374,6 +1394,8 @@ export default function App() {
       if (parsed.cells.some((cell) => cell.kind === 'lean') && !tools.lean) missing.push('Lean');
       if (parsed.cells.some((cell) => cell.kind === 'dafny') && !tools.dafny)
         missing.push('Dafny');
+      if (parsed.cells.some((cell) => cell.kind === 'verilog') && !tools.verilog)
+        missing.push('Verilog');
       if (parsed.cells.some((cell) => cell.kind === 'latex') && !tools.pdflatex)
         missing.push('LaTeX');
       setNotice(
@@ -1781,6 +1803,7 @@ export default function App() {
         z3: settings.z3Path,
         lean: settings.leanPath,
         dafny: settings.dafnyPath,
+        verilog: settings.iverilogPath,
         leanProject: settings.leanProject,
         pdflatex: settings.latexPath,
       });
@@ -1993,6 +2016,7 @@ export default function App() {
     ['Z3', tools.z3],
     ['Lean 4', tools.lean],
     ['Dafny', tools.dafny],
+    ['Verilog', tools.verilog],
     ['LaTeX', tools.pdflatex],
   ] as const;
   const sessionRuntimes = useMemo(() => {
@@ -2136,6 +2160,7 @@ export default function App() {
           runtime('Z3', tools.z3, settings.z3Path, tools.versions?.z3),
           runtime('Lean', tools.lean, settings.leanPath, tools.versions?.lean),
           runtime('Dafny', tools.dafny, settings.dafnyPath, tools.versions?.dafny),
+          runtime('Verilog', tools.verilog, settings.iverilogPath, tools.versions?.verilog),
           runtime('LaTeX', tools.pdflatex, settings.latexPath, tools.versions?.pdflatex),
           `Mathlib project: ${tools.mathlib ? 'detected' : 'not detected'}`,
           `Last notice: ${notice.message}`,

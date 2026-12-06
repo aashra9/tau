@@ -1664,6 +1664,118 @@ fn run_dafny(
     )
 }
 
+/// Locate a companion executable next to a configured runtime, falling back
+/// to the bare name so the app's merged PATH can resolve it.
+fn sibling_executable(bin: &str, name: &str) -> String {
+    std::path::Path::new(bin)
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .map(|parent| parent.join(name))
+        .filter(|candidate| candidate.is_file())
+        .map(|candidate| candidate.to_string_lossy().into_owned())
+        .unwrap_or_else(|| name.to_string())
+}
+
+/// Join the output of two sequential commands, skipping empty sections.
+fn join_output(first: &str, second: &str) -> String {
+    match (first.trim().is_empty(), second.trim().is_empty()) {
+        (true, true) => String::new(),
+        (true, false) => second.to_string(),
+        (false, true) => first.to_string(),
+        (false, false) => format!("{}\n{}", first.trim_end(), second),
+    }
+}
+
+#[tauri::command]
+fn run_verilog(
+    code: String,
+    executable: Option<String>,
+    timeout_secs: Option<u64>,
+    run_id: Option<String>,
+    app: tauri::AppHandle,
+    restricted: Option<bool>,
+) -> Result<RunResult, String> {
+    let bin = resolve_executable(executable, "iverilog");
+    check_executable(&bin)?;
+    run_verilog_source(
+        &code,
+        &bin,
+        timeout_secs,
+        run_id.as_deref(),
+        Some(&app),
+        restricted,
+    )
+}
+
+/// Compile Verilog with `iverilog`, then simulate the result with `vvp`.
+fn run_verilog_source(
+    code: &str,
+    bin: &str,
+    timeout_secs: Option<u64>,
+    run_id: Option<&str>,
+    app: Option<&tauri::AppHandle>,
+    restricted: Option<bool>,
+) -> Result<RunResult, String> {
+    // `vvp` ships next to `iverilog`; prefer that over whatever PATH finds.
+    let vvp = sibling_executable(bin, "vvp");
+    let dir = tempfile::Builder::new()
+        .prefix("tau-verilog-")
+        .tempdir()
+        .map_err(|error| format!("Could not create a temporary Verilog directory: {error}"))?;
+    let source = dir.path().join("design.v");
+    std::fs::write(&source, code)
+        .map_err(|error| format!("Could not write the temporary Verilog file: {error}"))?;
+    let image = dir.path().join("sim.vvp");
+
+    // Compile first: a compile error is the cell's error, and the simulation
+    // must not run against a stale or missing image.
+    let mut compile = command(bin);
+    compile
+        .current_dir(dir.path())
+        .args(["-g2012", "-o"])
+        .arg(&image)
+        .arg(&source);
+    apply_sandbox(&mut compile, restricted);
+    let compiled = run_command(
+        compile,
+        execution_timeout(timeout_secs),
+        run_id,
+        app,
+    )
+    .map_err(|error| {
+        format!(
+            "Could not start Verilog (`{bin}`). Check the executable path in Settings. Details: {error}"
+        )
+    })?;
+    if !compiled.success {
+        return Ok(compiled);
+    }
+
+    let mut simulate = command(&vvp);
+    simulate.current_dir(dir.path()).arg(&image);
+    apply_sandbox(&mut simulate, restricted);
+    let simulated = run_command(
+        simulate,
+        execution_timeout(timeout_secs),
+        run_id,
+        app,
+    )
+    .map_err(|error| {
+        format!(
+            "Could not start the Verilog simulator (`{vvp}`). Install Icarus Verilog or check the executable path in Settings. Details: {error}"
+        )
+    })?;
+
+    let mut result = RunResult::new(
+        join_output(&compiled.stdout, &simulated.stdout),
+        join_output(&compiled.stderr, &simulated.stderr),
+        simulated.success,
+        simulated.timed_out,
+    );
+    result.cancelled = simulated.cancelled || compiled.cancelled;
+    Ok(result)
+}
+
 #[tauri::command]
 fn run_macaulay2(
     code: String,
@@ -2342,12 +2454,21 @@ fn mathlib_available(project: Option<&str>) -> bool {
 /// hung process (slow interpreter startup, license prompt) is killed when the
 /// timeout elapses instead of blocking the caller forever.
 fn probe_version(bin: &str, timeout: Duration) -> (bool, String) {
+    probe_version_args(bin, &["--version"], timeout)
+}
+
+/// `iverilog` prints its version with `-V` and rejects `--version`.
+fn probe_iverilog(bin: &str, timeout: Duration) -> (bool, String) {
+    probe_version_args(bin, &["-V"], timeout)
+}
+
+fn probe_version_args(bin: &str, args: &[&str], timeout: Duration) -> (bool, String) {
     if bin.trim().is_empty() {
         return (false, String::new());
     }
     let mut child = match Command::new(bin)
         .env("PATH", search_path())
-        .arg("--version")
+        .args(args)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -2406,6 +2527,7 @@ fn check_tools(
     z3: Option<String>,
     lean: Option<String>,
     dafny: Option<String>,
+    verilog: Option<String>,
     lean_project: Option<String>,
     pdflatex: Option<String>,
 ) -> serde_json::Value {
@@ -2418,6 +2540,7 @@ fn check_tools(
     let z3_bin = resolve_executable(z3, "z3");
     let lean_bin = resolve_executable(lean, "lean");
     let dafny_bin = resolve_executable(dafny, "dafny");
+    let verilog_bin = resolve_executable(verilog, "iverilog");
     let latex_bin = resolve_executable(pdflatex, "pdflatex");
 
     // Probe independently so a slow Sage startup does not delay the other checks.
@@ -2453,6 +2576,10 @@ fn check_tools(
         let bin = dafny_bin.clone();
         thread::spawn(move || probe_version(&bin, TOOL_PROBE_TIMEOUT))
     };
+    let verilog_task = {
+        let bin = verilog_bin.clone();
+        thread::spawn(move || probe_iverilog(&bin, TOOL_PROBE_TIMEOUT))
+    };
     let latex_task = {
         let bin = latex_bin.clone();
         thread::spawn(move || probe_version(&bin, TOOL_PROBE_TIMEOUT))
@@ -2466,6 +2593,7 @@ fn check_tools(
     let (z3_ok, z3_version) = z3_task.join().unwrap_or((false, String::new()));
     let (lean_ok, lean_version) = lean_task.join().unwrap_or((false, String::new()));
     let (dafny_ok, dafny_version) = dafny_task.join().unwrap_or((false, String::new()));
+    let (verilog_ok, verilog_version) = verilog_task.join().unwrap_or((false, String::new()));
     let (latex_ok, latex_version) = latex_task.join().unwrap_or((false, String::new()));
 
     serde_json::json!({
@@ -2477,6 +2605,7 @@ fn check_tools(
         "z3": z3_ok,
         "lean": lean_ok,
         "dafny": dafny_ok,
+        "verilog": verilog_ok,
         "mathlib": mathlib,
         "pdflatex": latex_ok,
         "paths": {
@@ -2488,6 +2617,7 @@ fn check_tools(
             "z3": z3_bin,
             "lean": lean_bin,
             "dafny": dafny_bin,
+            "verilog": verilog_bin,
             "pdflatex": latex_bin,
         },
         "versions": {
@@ -2499,6 +2629,7 @@ fn check_tools(
             "z3": z3_version,
             "lean": lean_version,
             "dafny": dafny_version,
+            "verilog": verilog_version,
             "pdflatex": latex_version,
         },
     })
@@ -2649,6 +2780,7 @@ pub fn run() {
             run_z3,
             run_lean,
             run_dafny,
+            run_verilog,
             compile_latex,
             cancel_run,
             reset_kernels,
@@ -2931,6 +3063,119 @@ mod tests {
         )
         .expect("dafny should report the failure");
         assert!(!broken.success, "{}", broken.stdout);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn verilog_compiles_then_simulates() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().expect("temp dir");
+        let write = |name: &str, body: &str| {
+            let path = dir.path().join(name);
+            std::fs::write(&path, body).expect("write script");
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755))
+                .expect("make script executable");
+            path
+        };
+        // A fake toolchain: `iverilog` turns the source into an executable
+        // image, and `vvp` runs it.
+        let iverilog = write(
+            "iverilog",
+            "#!/bin/sh\n\
+             while [ $# -gt 0 ]; do\n\
+               case \"$1\" in\n\
+                 -o) image=\"$2\"; shift 2 ;;\n\
+                 -g*) shift ;;\n\
+                 *) shift ;;\n\
+               esac\n\
+             done\n\
+             printf '#!/bin/sh\\necho simulated\\n' > \"$image\"\n\
+             chmod +x \"$image\"\n",
+        );
+        write("vvp", "#!/bin/sh\nsh \"$1\"\n");
+
+        let result = run_verilog_source(
+            "module t; endmodule",
+            &iverilog.to_string_lossy(),
+            Some(10),
+            None,
+            None,
+            None,
+        )
+        .expect("fake verilog should run");
+        assert!(result.success, "{} {}", result.stdout, result.stderr);
+        assert!(result.stdout.contains("simulated"), "{}", result.stdout);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn verilog_skips_simulation_when_compilation_fails() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().expect("temp dir");
+        let iverilog = dir.path().join("iverilog");
+        std::fs::write(
+            &iverilog,
+            "#!/bin/sh\necho 'design.v:1: syntax error' >&2\nexit 1\n",
+        )
+        .expect("write script");
+        std::fs::set_permissions(&iverilog, std::fs::Permissions::from_mode(0o755))
+            .expect("make script executable");
+        let vvp = dir.path().join("vvp");
+        std::fs::write(&vvp, "#!/bin/sh\necho ran-vvp\n").expect("write script");
+        std::fs::set_permissions(&vvp, std::fs::Permissions::from_mode(0o755))
+            .expect("make script executable");
+
+        let result = run_verilog_source(
+            "module t; endmodule",
+            &iverilog.to_string_lossy(),
+            Some(10),
+            None,
+            None,
+            None,
+        )
+        .expect("fake verilog should run");
+        assert!(!result.success);
+        assert!(result.stderr.contains("syntax error"), "{}", result.stderr);
+        assert!(!result.stdout.contains("ran-vvp"), "{}", result.stdout);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn verilog_compiles_and_simulates_a_module() {
+        // `iverilog --version` is unsupported, so probe with `-V`.
+        let installed = command("iverilog")
+            .arg("-V")
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .map(|status| status.success())
+            .unwrap_or(false);
+        if !installed {
+            return;
+        }
+        let result = run_verilog_source(
+            "module main;\n  initial begin\n    $display(\"hello %0d\", 2 + 2);\n    $finish;\n  end\nendmodule",
+            "iverilog",
+            Some(60),
+            None,
+            None,
+            None,
+        )
+        .expect("verilog should run");
+        assert!(result.success, "{} {}", result.stdout, result.stderr);
+        assert!(result.stdout.contains("hello 4"), "{}", result.stdout);
+
+        let broken = run_verilog_source(
+            "module main;\n  initial begin\n    $display(\"missing semicolon\")\n  end\nendmodule",
+            "iverilog",
+            Some(60),
+            None,
+            None,
+            None,
+        )
+        .expect("iverilog should report the failure");
+        assert!(!broken.success, "{}", broken.stdout);
+        assert!(broken.stderr.contains("error"), "{}", broken.stderr);
     }
 
     #[cfg(unix)]

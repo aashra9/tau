@@ -10,6 +10,7 @@ import {
   ShieldCheck,
   Sigma,
   Terminal,
+  Waves,
 } from 'lucide-react';
 import type { CellKind } from '../types';
 
@@ -24,5 +25,6 @@ export function CellIcon({ kind, size = 15 }: { kind: CellKind; size?: number })
   if (kind === 'z3') return <Scale size={size} />;
   if (kind === 'lean') return <CheckCircle2 size={size} />;
   if (kind === 'dafny') return <ShieldCheck size={size} />;
+  if (kind === 'verilog') return <Waves size={size} />;
   return <BookOpen size={size} />;
 }

@@ -63,6 +63,14 @@ export const STARTER_TEMPLATES: readonly StarterTemplate[] = [
       'method Inc(x: int) returns (y: int)\n  ensures y == x + 1\n{\n  y := x + 1;\n}',
   },
   {
+    id: 'verilog',
+    title: 'Hardware simulation',
+    description: 'Simulate a small Verilog module with Icarus.',
+    kind: 'verilog',
+    source:
+      'module adder;\n  reg a, b;\n  wire sum = a ^ b;\n  wire carry = a & b;\n\n  initial begin\n    {a, b} = 2\'b00; #1 $display("%b + %b = %b, carry %b", a, b, sum, carry);\n    {a, b} = 2\'b01; #1 $display("%b + %b = %b, carry %b", a, b, sum, carry);\n    {a, b} = 2\'b10; #1 $display("%b + %b = %b, carry %b", a, b, sum, carry);\n    {a, b} = 2\'b11; #1 $display("%b + %b = %b, carry %b", a, b, sum, carry);\n    $finish;\n  end\nendmodule',
+  },
+  {
     id: 'script',
     title: 'Script',
     description: 'Start a small Python program.',

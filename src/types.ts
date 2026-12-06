@@ -9,7 +9,8 @@ export type CellKind =
   | 'oscar'
   | 'z3'
   | 'lean'
-  | 'dafny';
+  | 'dafny'
+  | 'verilog';
 
 export type CellStatus = 'ok' | 'error' | 'running';
 
@@ -63,6 +64,7 @@ export interface ToolStatus {
   z3: boolean;
   lean: boolean;
   dafny: boolean;
+  verilog: boolean;
   mathlib: boolean;
   pdflatex: boolean;
   paths?: Record<string, string>;
@@ -78,6 +80,7 @@ export interface RuntimeSettings {
   z3Path: string;
   leanPath: string;
   dafnyPath: string;
+  iverilogPath: string;
   latexPath: string;
   leanProject: string;
   timeoutSecs: number;

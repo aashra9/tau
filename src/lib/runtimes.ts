@@ -9,7 +9,8 @@ export type RuntimeExecutableSetting =
   | 'juliaPath'
   | 'z3Path'
   | 'leanPath'
-  | 'dafnyPath';
+  | 'dafnyPath'
+  | 'iverilogPath';
 
 /** One runnable cell type and everything the UI needs to know about it. */
 export interface RuntimeDescriptor {
@@ -27,7 +28,7 @@ export interface RuntimeDescriptor {
   /** Backend session name used by per-runtime restarts. */
   session?: string;
   /** `ToolStatus` flag that reports whether this runtime is installed. */
-  tool: 'sage' | 'python' | 'macaulay2' | 'polymake' | 'oscar' | 'z3' | 'lean' | 'dafny';
+  tool: 'sage' | 'python' | 'macaulay2' | 'polymake' | 'oscar' | 'z3' | 'lean' | 'dafny' | 'verilog';
   /** Shared-context group for stale markers (Python and Sage share one). */
   staleGroup: string;
   /** Markdown export fence language and metadata label. */
@@ -192,6 +193,24 @@ export const RUNTIMES: readonly RuntimeDescriptor[] = [
     settingsLabel: 'Dafny executable',
     settingsPlaceholder: '/opt/homebrew/bin/dafny',
     toolLabel: 'Dafny',
+  },
+  {
+    kind: 'verilog',
+    label: 'Verilog',
+    editorLabel: 'Verilog · Icarus',
+    defaultSource:
+      'module half_adder;\n  reg a, b;\n  wire sum = a ^ b;\n  wire carry = a & b;\n\n  task check(input x, input y);\n    begin\n      a = x; b = y; #1;\n      $display("%b + %b = %b, carry %b", a, b, sum, carry);\n    end\n  endtask\n\n  initial begin\n    check(0, 0);\n    check(0, 1);\n    check(1, 0);\n    check(1, 1);\n    $finish;\n  end\nendmodule',
+    executableSetting: 'iverilogPath',
+    executableDefault: 'iverilog',
+    tool: 'verilog',
+    staleGroup: 'verilog',
+    fence: 'verilog',
+    meta: 'Verilog',
+    description: 'Simulate Verilog locally (Icarus Verilog)',
+    keywords: 'hdl hardware circuit simulation icarus systemverilog',
+    settingsLabel: 'Icarus Verilog executable',
+    settingsPlaceholder: '/opt/homebrew/bin/iverilog',
+    toolLabel: 'Verilog (Icarus)',
   },
 ];
 
