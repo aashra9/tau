@@ -15,6 +15,7 @@ const GROUPS: ReadonlyArray<ShortcutGroup> = [
       { keys: '⌘F', label: 'Find in notebook' },
       { keys: '⌘G / ⇧⌘G', label: 'Next or previous match' },
       { keys: '⌘S', label: 'Save notebook' },
+      { keys: '⇧⌘S', label: 'Save notebook as' },
       { keys: '⌘O', label: 'Open notebook' },
       { keys: '⌘P', label: 'Print / Save as PDF' },
       { keys: '?', label: 'Show this shortcut sheet' },

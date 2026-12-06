@@ -47,6 +47,16 @@ impl RunResult {
     }
 }
 
+/// A lightweight fingerprint of a file on disk, used to detect external edits
+/// before an autosave or plain Save overwrites them.
+#[derive(Serialize, Deserialize, Clone, PartialEq, Eq, Debug)]
+struct FileStamp {
+    /// Modification time in nanoseconds since the Unix epoch, kept as a string
+    /// so it survives JSON without losing precision in JavaScript.
+    modified: String,
+    size: u64,
+}
+
 /// A subprocess that can be stopped from another Tauri command.
 struct RunningProcess {
     child: Arc<Mutex<Child>>,
@@ -1221,14 +1231,60 @@ fn check_tools(
     })
 }
 
-#[tauri::command]
-fn read_document(path: String) -> Result<String, String> {
-    std::fs::read_to_string(&path).map_err(|error| format!("Could not read {path}: {error}"))
+/// Snapshot the file's modification time and size, or `None` if it is missing.
+fn file_stamp(path: &std::path::Path) -> Option<FileStamp> {
+    let metadata = std::fs::metadata(path).ok()?;
+    let modified = metadata
+        .modified()
+        .ok()
+        .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|duration| duration.as_nanos().to_string())
+        .unwrap_or_default();
+    Some(FileStamp {
+        modified,
+        size: metadata.len(),
+    })
+}
+
+#[derive(Serialize)]
+struct DocumentSnapshot {
+    text: String,
+    stamp: Option<FileStamp>,
 }
 
 #[tauri::command]
-fn write_document(path: String, contents: String) -> Result<(), String> {
+fn read_document(path: String) -> Result<DocumentSnapshot, String> {
+    let text = std::fs::read_to_string(&path)
+        .map_err(|error| format!("Could not read {path}: {error}"))?;
+    // Read the stamp immediately so the content and fingerprint describe the
+    // same on-disk state.
+    let stamp = file_stamp(std::path::Path::new(&path));
+    Ok(DocumentSnapshot { text, stamp })
+}
+
+/// Write a document atomically.
+///
+/// When `guard` is set, `expected` is the stamp observed at the last read or
+/// write. If the file no longer matches, the write is refused so an autosave
+/// cannot silently clobber an external edit. Returns the new stamp.
+#[tauri::command]
+fn write_document(
+    path: String,
+    contents: String,
+    guard: Option<bool>,
+    expected: Option<FileStamp>,
+) -> Result<Option<FileStamp>, String> {
     let target = PathBuf::from(&path);
+    if guard.unwrap_or(false) {
+        let current = file_stamp(&target);
+        if current != expected {
+            return Err(
+                "This notebook changed on disk since it was last read or saved. Reopen it or use Save As to overwrite."
+                    .to_string(),
+            );
+        }
+    }
+
     let parent = target
         .parent()
         .filter(|parent| !parent.as_os_str().is_empty())
@@ -1275,7 +1331,7 @@ fn write_document(path: String, contents: String) -> Result<(), String> {
         }
     }
 
-    Ok(())
+    Ok(file_stamp(&target))
 }
 
 #[tauri::command]
@@ -1570,8 +1626,13 @@ mod tests {
         let path = dir.path().join("note.tau");
         let contents = "{\"format\":\"tau\",\"version\":1}".to_string();
 
-        write_document(path.to_string_lossy().into_owned(), contents.clone())
-            .expect("document should write");
+        write_document(
+            path.to_string_lossy().into_owned(),
+            contents.clone(),
+            None,
+            None,
+        )
+        .expect("document should write");
         assert_eq!(std::fs::read_to_string(&path).expect("saved file"), contents);
 
         let leftovers: Vec<_> = std::fs::read_dir(dir.path())
@@ -1580,6 +1641,40 @@ mod tests {
             .filter(|entry| entry.file_name().to_string_lossy().starts_with(".tau-save-"))
             .collect();
         assert!(leftovers.is_empty(), "temporary staging files should be renamed or removed");
+    }
+
+    #[test]
+    fn guarded_writes_refuse_to_clobber_external_edits() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let path = dir.path().join("note.tau");
+        let path_string = path.to_string_lossy().into_owned();
+
+        let first = write_document(
+            path_string.clone(),
+            "first".to_string(),
+            Some(true),
+            None,
+        )
+        .expect("initial guarded write")
+        .expect("stamp returned");
+        assert_eq!(first, file_stamp(&path).expect("stamp on disk"));
+
+        // Simulate another editor changing the file after we saved it.
+        std::fs::write(&path, "external").expect("external edit");
+
+        let blocked = write_document(
+            path_string.clone(),
+            "second".to_string(),
+            Some(true),
+            Some(first),
+        );
+        assert!(blocked.is_err(), "stale stamp should be rejected");
+        assert_eq!(std::fs::read_to_string(&path).expect("disk"), "external");
+
+        let current = file_stamp(&path).expect("current stamp");
+        write_document(path_string, "third".to_string(), Some(true), Some(current))
+            .expect("matching stamp should write");
+        assert_eq!(std::fs::read_to_string(&path).expect("disk"), "third");
     }
 
     #[cfg(unix)]

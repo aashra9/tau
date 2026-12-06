@@ -59,6 +59,14 @@ import {
   uid,
 } from './lib/document';
 import { buildSearchMatches, type SearchMatch } from './lib/search';
+import {
+  isDiskConflict,
+  knownDocumentStamp,
+  readDocumentText,
+  restoreDocumentStamp,
+  writeDocumentText,
+} from './lib/documentIO';
+import { trimHistory } from './lib/history';
 import { STORAGE_KEYS } from './lib/storageKeys';
 import { mergeLeanSources, remapLeanOutput } from './lib/leanContext';
 import {
@@ -352,8 +360,8 @@ export default function App() {
       const next = updater(previous);
       if (next === previous) return;
       historyRef.current.past.push(previous);
-      if (historyRef.current.past.length > 120) historyRef.current.past.shift();
       historyRef.current.future = [];
+      trimHistory(historyRef.current);
       docRef.current = next;
       setDoc(next);
       setDirty(true);
@@ -366,6 +374,7 @@ export default function App() {
     const entry = historyRef.current.past.pop();
     if (!entry) return;
     historyRef.current.future.push(docRef.current);
+    trimHistory(historyRef.current);
     docRef.current = entry;
     setDoc(entry);
     setDirty(true);
@@ -377,6 +386,7 @@ export default function App() {
     const entry = historyRef.current.future.pop();
     if (!entry) return;
     historyRef.current.past.push(docRef.current);
+    trimHistory(historyRef.current);
     docRef.current = entry;
     setDoc(entry);
     setDirty(true);
@@ -535,7 +545,12 @@ export default function App() {
     }
     wasDirtyRef.current = true;
     const timer = window.setTimeout(() => {
-      saveDraft({ doc, filePath, savedAt: Date.now() });
+      saveDraft({
+        doc,
+        filePath,
+        savedAt: Date.now(),
+        fileStamp: filePath ? (knownDocumentStamp(filePath) ?? null) : null,
+      });
     }, 600);
     return () => window.clearTimeout(timer);
   }, [doc, filePath, dirty]);
@@ -1028,9 +1043,23 @@ export default function App() {
     window.setTimeout(() => window.print(), 60);
   }, []);
 
-  const saveDocument = useCallback(async () => {
-    const contents = JSON.stringify(serializeDocument(doc), null, 2);
-    const filename = documentFilename(doc.title, 'tau');
+  const markSaved = useCallback(
+    (target: string) => {
+      setFilePath(target);
+      rememberRecent(target, docRef.current.title);
+      setDirty(false);
+      wasDirtyRef.current = false;
+      clearDraft();
+      setPendingDraft(null);
+      flashSaved();
+      setNotice({ message: `Saved to ${target}`, tone: 'success' });
+    },
+    [flashSaved, rememberRecent],
+  );
+
+  const saveDocumentAs = useCallback(async () => {
+    const contents = JSON.stringify(serializeDocument(docRef.current), null, 2);
+    const filename = documentFilename(docRef.current.title, 'tau');
 
     if (!IN_TAURI) {
       downloadFile(filename, contents);
@@ -1038,36 +1067,68 @@ export default function App() {
       clearDraft();
       setPendingDraft(null);
       flashSaved();
-      setNotice({ message: 'Notebook saved', tone: 'success' });
+      setNotice({ message: 'Notebook downloaded', tone: 'success' });
       return;
     }
 
     try {
       const path = await saveDialog({
-        title: 'Save notebook',
+        title: 'Save notebook as',
         defaultPath: filePath || filename,
         filters: [{ name: 'Tau document', extensions: ['tau', 'json'] }],
       });
       if (!path) return;
       const target = ensureExtension(path, 'tau');
-      await invoke('write_document', { path: target, contents });
-      setFilePath(target);
-      rememberRecent(target, doc.title);
-      setDirty(false);
-      clearDraft();
-      setPendingDraft(null);
-      flashSaved();
-      setNotice({ message: `Saved to ${target}`, tone: 'success' });
+      // Save As is an explicit choice of destination, so it may replace it.
+      await writeDocumentText(target, contents, { guard: false });
+      markSaved(target);
     } catch (error) {
       setNotice({ message: `Could not save notebook: ${error}`, tone: 'error' });
     }
-  }, [doc, filePath, flashSaved, rememberRecent]);
+  }, [filePath, flashSaved, markSaved]);
+
+  const saveDocument = useCallback(async () => {
+    if (!IN_TAURI || !filePath) {
+      await saveDocumentAs();
+      return;
+    }
+
+    const contents = JSON.stringify(serializeDocument(docRef.current), null, 2);
+    try {
+      await writeDocumentText(filePath, contents, { guard: true });
+      markSaved(filePath);
+    } catch (error) {
+      if (!isDiskConflict(error)) {
+        setNotice({ message: `Could not save notebook: ${error}`, tone: 'error' });
+        return;
+      }
+      const overwrite = await askConfirm({
+        title: 'Notebook changed on disk',
+        message:
+          'Another program changed this notebook after you opened it. Overwrite it with your version?',
+        confirmLabel: 'Overwrite',
+        danger: true,
+      });
+      if (!overwrite) return;
+      try {
+        await writeDocumentText(filePath, contents, { guard: false });
+        markSaved(filePath);
+      } catch (retryError) {
+        setNotice({ message: `Could not save notebook: ${retryError}`, tone: 'error' });
+      }
+    }
+  }, [askConfirm, filePath, markSaved, saveDocumentAs]);
 
   const restoreDraft = useCallback(() => {
     if (!pendingDraft) return;
     docRef.current = pendingDraft.doc;
     setDoc(pendingDraft.doc);
     setFilePath(pendingDraft.filePath);
+    // Restore the file fingerprint captured with the draft so autosave can
+    // still detect edits made to the file while the draft was sitting there.
+    if (pendingDraft.filePath) {
+      restoreDocumentStamp(pendingDraft.filePath, pendingDraft.fileStamp);
+    }
     setDirty(true);
     wasDirtyRef.current = true;
     historyRef.current = { past: [], future: [] };
@@ -1220,7 +1281,7 @@ export default function App() {
         return;
       }
       try {
-        const text = await invoke<string>('read_document', { path: entry.path });
+        const text = await readDocumentText(entry.path);
         loadDocument(text, entry.path);
       } catch (error) {
         forgetRecent(entry.path);
@@ -1257,7 +1318,7 @@ export default function App() {
         filters: [{ name: 'Tau document', extensions: ['tau', 'json'] }],
       });
       if (!selection || Array.isArray(selection)) return;
-      const text = await invoke<string>('read_document', { path: selection });
+      const text = await readDocumentText(selection);
       loadDocument(text, selection);
     } catch (error) {
       setNotice({ message: `Could not open file: ${error}`, tone: 'error' });
@@ -1694,7 +1755,8 @@ export default function App() {
         printNotebook();
       } else if (event.key.toLowerCase() === 's') {
         event.preventDefault();
-        void saveDocument();
+        if (event.shiftKey) void saveDocumentAs();
+        else void saveDocument();
       } else if (event.key.toLowerCase() === 'o') {
         event.preventDefault();
         void openDocument();
@@ -1736,6 +1798,7 @@ export default function App() {
     redo,
     runCell,
     saveDocument,
+    saveDocumentAs,
     searchOpen,
     showAddCell,
     showSettings,
@@ -1915,6 +1978,15 @@ export default function App() {
       hint: '⌘S',
       icon: <Download size={13} />,
       run: () => void saveDocument(),
+    },
+    {
+      id: 'save-as',
+      label: 'Save notebook as…',
+      group: 'Document',
+      hint: '⇧⌘S',
+      keywords: 'copy duplicate destination',
+      icon: <FileDown size={13} />,
+      run: () => void saveDocumentAs(),
     },
     {
       id: 'open',

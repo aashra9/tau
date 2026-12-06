@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react';
-import { invoke } from '@tauri-apps/api/core';
 import { serializeDocument } from '../lib/document';
+import { writeDocumentText } from '../lib/documentIO';
 import type { TauDocument } from '../types';
 
 interface AutoSaveOptions {
@@ -19,8 +19,9 @@ const DEBOUNCE_MS = 1500;
 
 /**
  * Debounced autosave to the open notebook file. The Rust side writes
- * atomically, and `onSaved` only fires when the file on disk matches the
- * current document (so edits made during the write stay dirty).
+ * atomically and refuses to overwrite an external edit, and `onSaved` only
+ * fires when the file on disk matches the current document (so edits made
+ * during the write stay dirty).
  */
 export function useAutoSave({
   enabled,
@@ -42,7 +43,7 @@ export function useAutoSave({
       const contents = JSON.stringify(serializeDocument(documentRef.current), null, 2);
       void (async () => {
         try {
-          await invoke('write_document', { path, contents });
+          await writeDocumentText(path, contents, { guard: true });
           if (JSON.stringify(serializeDocument(documentRef.current), null, 2) === contents) {
             onSaved();
           }
