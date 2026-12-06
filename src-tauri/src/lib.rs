@@ -115,6 +115,28 @@ fn search_path() -> std::ffi::OsString {
             dirs.push(home.join(".local/bin"));
             dirs.push(home.join(".cargo/bin"));
             dirs.push(home.join(".elan/bin"));
+            // Juliaup installs Julia here; Oscar runs through Julia.
+            dirs.push(home.join(".juliaup/bin"));
+        }
+        // Pip console scripts (such as `z3` from z3-solver) live next to the
+        // interpreter that installed them, which is usually not on a GUI app's
+        // PATH. Add every installed Python's bin directory.
+        for root in [
+            PathBuf::from("/Library/Frameworks/Python.framework/Versions"),
+            std::env::var_os("HOME")
+                .map(|home| PathBuf::from(home).join("Library/Python"))
+                .unwrap_or_default(),
+        ] {
+            let Ok(entries) = std::fs::read_dir(root) else {
+                continue;
+            };
+            let mut bins: Vec<PathBuf> = entries
+                .flatten()
+                .map(|entry| entry.path().join("bin"))
+                .filter(|bin| bin.is_dir())
+                .collect();
+            bins.sort();
+            dirs.extend(bins);
         }
         let mut seen = std::collections::HashSet::new();
         dirs.retain(|dir| seen.insert(dir.clone()));
@@ -1839,6 +1861,9 @@ mod tests {
         let dirs: Vec<PathBuf> = std::env::split_paths(&search_path()).collect();
         assert!(dirs.contains(&PathBuf::from("/usr/local/bin")));
         assert!(dirs.contains(&PathBuf::from("/opt/homebrew/bin")));
+        if let Some(home) = std::env::var_os("HOME") {
+            assert!(dirs.contains(&PathBuf::from(home).join(".juliaup/bin")));
+        }
         let mut unique = dirs.clone();
         unique.sort();
         unique.dedup();
@@ -2069,6 +2094,61 @@ mod tests {
         assert_eq!(cwd, field("script-dir"));
         // The script directory is temporary and removed after the run.
         assert!(!std::path::Path::new(&cwd).exists(), "{cwd}");
+    }
+
+    #[cfg(unix)]
+    fn runtime_available(program: &str) -> bool {
+        command(program)
+            .arg("--version")
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .map(|status| status.success())
+            .unwrap_or(false)
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn z3_solves_smt2_scripts() {
+        if !runtime_available("z3") {
+            return;
+        }
+        let result = run_source_file(
+            "(declare-const x Int)\n(assert (> x 3))\n(check-sat)\n",
+            ".smt2",
+            "Z3",
+            "z3",
+            &[],
+            Some(30),
+            None,
+            None,
+            None,
+        )
+        .expect("z3 should run");
+        assert!(result.success, "{}", result.stderr);
+        assert!(result.stdout.contains("sat"), "{}", result.stdout);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn julia_runs_scripts() {
+        if !runtime_available("julia") {
+            return;
+        }
+        let result = run_source_file(
+            "println(2 + 2)\n",
+            ".jl",
+            "Oscar",
+            "julia",
+            &["--startup-file=no"],
+            Some(120),
+            None,
+            None,
+            None,
+        )
+        .expect("julia should run");
+        assert!(result.success, "{}", result.stderr);
+        assert!(result.stdout.contains('4'), "{}", result.stdout);
     }
 
     #[cfg(unix)]
