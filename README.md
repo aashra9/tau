@@ -105,15 +105,15 @@ Macaulay2 cells use the default executable `M2`. If it is not on the app's PATH,
 
 ## Polymake
 
-Polymake cells use the default executable `polymake`. If it is not on the app's PATH, set the full executable path in Settings (for example `/opt/homebrew/bin/polymake`). Each run writes the cell to a temporary script and runs `polymake --script <file>`. Scripts should load the application they use and declare variables, for example `use application "polytope"; my $c = cube(3); print $c->FACETS;`. Earlier successful, unchanged Polymake cells are prepended as context, with diagnostics mapped back to the current cell's line numbers.
+Polymake cells use the default executable `polymake`. If it is not on the app's PATH, set the full executable path in Settings (for example `/opt/homebrew/bin/polymake`). Tau keeps a persistent Polymake session (started with the polytope application), so variables and loaded applications carry over between cells and runs. Use global variables (`$c`, not `my $c`) when a value should persist across lines; `my` is scoped to one line or block. For example `$c = cube(3); print $c->FACETS;`. Use **Restart code session** to clear the session.
 
 ## Oscar
 
-Oscar cells run through Julia. The default executable is `julia` (install Oscar into that Julia with `using Pkg; Pkg.add("Oscar")`). The setting is labeled **Julia (Oscar) executable**; if Julia is not on the app's PATH, set the full path in Settings (for example `/opt/homebrew/bin/julia` or `~/.juliaup/bin/julia`). Each run writes the cell to a temporary `.jl` script and runs `julia --startup-file=no <file>`. Start cells with `using Oscar`. Earlier successful, unchanged Oscar cells are prepended as context. Loading Oscar takes several seconds, so the first run in each cell is slower than in the kernel-backed runtimes.
+Oscar cells run through Julia. The default executable is `julia` (install Oscar into that Julia with `using Pkg; Pkg.add("Oscar")`). The setting is labeled **Julia (Oscar) executable**; if Julia is not on the app's PATH, set the full path in Settings (for example `/opt/homebrew/bin/julia` or `~/.juliaup/bin/julia`). Tau keeps a persistent Julia session, so start cells with `using Oscar`; the package stays loaded and definitions persist between cells and runs in the same notebook. Loading Oscar takes several seconds the first time, but later cells reuse the session. Use **Restart code session** to clear it.
 
 ## Z3
 
-Z3 cells use the default executable `z3`. If it is not on the app's PATH, set the full executable path in Settings (for example `/opt/homebrew/bin/z3`). Each run writes the cell to a temporary `.smt2` script and runs `z3 <file>`. Write SMT-LIB2, for example:
+Z3 cells use the default executable `z3`. If it is not on the app's PATH, set the full executable path in Settings (for example `/opt/homebrew/bin/z3`). Z3 runs in a persistent solver session: declarations and assertions from earlier cells carry over, and each run appends to the same solver. Write SMT-LIB2, for example:
 
 ```smt2
 (declare-const x Int)
@@ -122,7 +122,7 @@ Z3 cells use the default executable `z3`. If it is not on the app's PATH, set th
 (get-model)
 ```
 
-Earlier successful, unchanged Z3 cells are prepended as context, so declarations and assertions carry forward.
+Use **Restart code session** to start from a fresh solver. Because the solver persists, re-running a cell that declares the same constant reports an “already declared” error; put `(reset)` in a cell to clear the solver yourself.
 
 ## `.tau` document format
 
@@ -139,7 +139,7 @@ A `.tau` file is UTF-8 JSON:
     {"id": "c3", "kind": "sage", "source": "print(2+2)"},
     {"id": "c4", "kind": "python", "source": "print(sum(range(10)))"},
     {"id": "c5", "kind": "macaulay2", "source": "R = QQ[x,y]\nI = ideal(x^2 - y, y^3)"},
-    {"id": "c6", "kind": "polymake", "source": "use application \"polytope\";\nmy $c = cube(3);\nprint $c->F_VECTOR;"},
+    {"id": "c6", "kind": "polymake", "source": "$c = cube(3);\nprint $c->F_VECTOR;"},
     {"id": "c7", "kind": "oscar", "source": "using Oscar\nR, (x, y) = polynomial_ring(QQ, [\"x\", \"y\"])"},
     {"id": "c8", "kind": "z3", "source": "(declare-const x Int)\n(assert (> x 3))\n(check-sat)"},
     {"id": "c9", "kind": "lean", "source": "example : 2 + 2 = 4 := by norm_num"}
@@ -154,7 +154,7 @@ When opening a file, Tau repairs recoverable issues (missing titles/ids, unknown
 - This is an initial prototype, not a production-safe code sandbox. SageMath, Python, Macaulay2, Polymake, and Lean cells execute with the current user's OS permissions. Only run code you trust.
 - LaTeX export compiles only LaTeX cells; Markdown and code cells are not yet incorporated into the PDF.
 - The live preview supports a deliberately small LaTeX/Markdown subset. It is not a full renderer.
-- SageMath and Python cells share a persistent session per notebook, so definitions carry across cells; Lean, Macaulay2, Polymake, Oscar, and Z3 cells reuse earlier successful cells as context. The session is cleared when you open or create a notebook, after a timeout or cancel, and via **Restart code session** in the palette.
+- SageMath, Python, Polymake, Oscar, and Z3 cells share persistent sessions per notebook, so definitions carry across cells; Lean and Macaulay2 cells reuse earlier successful cells as context. Sessions are cleared when you open or create a notebook, after a timeout or cancel, and via **Restart code session** in the palette.
 
 ## Runtime strategy
 

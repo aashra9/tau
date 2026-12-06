@@ -272,12 +272,11 @@ Click **Run** or press `⇧↵` (or `⌘↵`). Tau writes the source to a tempor
 Polymake cells run with the configured `polymake` executable:
 
 ```perl
-use application "polytope";
-my $c = cube(3);
+$c = cube(3);
 print $c->FACETS;
 ```
 
-Click **Run** or press `⇧↵` (or `⌘↵`). Tau writes the source to a temporary script and runs `polymake --script <file>`. Scripts must load the application they use and declare variables. Earlier successful, unchanged Polymake cells are prepended as context, and diagnostics are mapped back to the current cell's line numbers.
+Click **Run** or press `⇧↵` (or `⌘↵`). Tau keeps a persistent Polymake session started with the polytope application, so variables and loaded applications carry over between cells and runs. Use global variables (`$c`, not `my $c`) when a value should persist across lines; `my` is scoped to one line or block. Use **Restart code session** to clear the session.
 
 ### Oscar cells
 
@@ -291,7 +290,7 @@ g = x * y
 println("gcd = ", gcd(f, g))
 ```
 
-Click **Run** or press `⇧↵` (or `⌘↵`). Tau writes the source to a temporary `.jl` script and runs `julia --startup-file=no <file>`. Install Oscar into that Julia with `using Pkg; Pkg.add("Oscar")`. Earlier successful, unchanged Oscar cells are prepended as context. Loading Oscar takes several seconds, so each run is slower than the kernel-backed Python and SageMath cells.
+Click **Run** or press `⇧↵` (or `⌘↵`). Tau keeps a persistent Julia session and runs `julia --startup-file=no` with Tau's cell driver. Install Oscar into that Julia with `using Pkg; Pkg.add("Oscar")`. Start cells with `using Oscar`; the package stays loaded and definitions persist between cells and runs. Loading Oscar takes several seconds the first time, but later cells reuse the session. Use **Restart code session** to clear it.
 
 ### Z3 cells
 
@@ -306,7 +305,7 @@ Z3 cells run with the configured `z3` executable and contain SMT-LIB2:
 (get-model)
 ```
 
-Click **Run** or press `⇧↵` (or `⌘↵`). Tau writes the source to a temporary `.smt2` script and runs `z3 <file>`. Earlier successful, unchanged Z3 cells are prepended as context, so declarations and assertions carry forward.
+Click **Run** or press `⇧↵` (or `⌘↵`). Z3 runs in a persistent solver session: declarations and assertions from earlier cells carry over, and each run appends to the same solver. Use **Restart code session** to start from a fresh solver. Re-running a cell that declares the same constant reports an “already declared” error; put `(reset)` in a cell to clear the solver yourself.
 
 ### Lean 4 cells
 
@@ -351,7 +350,7 @@ lake build
 
 Each executable cell has its own output card showing stdout and stderr, the run state, and a copy button. Output is streamed while the cell runs, and the elapsed timer updates live. Outputs are stored with the document when you save; restored outputs are marked **previous session** until the cell runs again. If a run times out, the output explains that the process was stopped.
 
-Output tools: copy, toggle line wrapping, expand/collapse long output, and clear. In the header, **Changed** means the cell was edited since its last run, and **Stale** means an earlier cell in the same session changed after this one ran. **Restart session** in the status bar clears Python/SageMath memory.
+Output tools: copy, toggle line wrapping, expand/collapse long output, and clear. In the header, **Changed** means the cell was edited since its last run, and **Stale** means an earlier cell in the same session changed after this one ran. **Restart session** in the status bar clears Python, SageMath, Polymake, Oscar, and Z3 memory.
 
 ---
 
@@ -576,6 +575,6 @@ Tau executes SageMath, Python, Macaulay2, Polymake, and Lean with your current O
 
 - LaTeX export only includes LaTeX cells.
 - The Markdown/LaTeX preview is a small subset, not a full renderer.
-- SageMath and Python share a persistent session per notebook; Lean, Macaulay2, Polymake, Oscar, and Z3 reuse earlier successful cells as context. Sessions reset on new/open, timeout, cancel, or **Restart code session**.
+- SageMath, Python, Polymake, Oscar, and Z3 share persistent sessions per notebook; Lean and Macaulay2 reuse earlier successful cells as context. Sessions reset on new/open, timeout, cancel, or **Restart code session**.
 - Restricted mode limits network access only; it is not a filesystem sandbox.
 - Settings are per-device, not stored in the document.

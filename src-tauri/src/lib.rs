@@ -439,7 +439,8 @@ fn run_command(
     Ok(result)
 }
 
-/// A long-lived Python/Sage process so definitions survive from cell to cell.
+/// A long-lived code session (Python, Sage, Julia, or Z3) so definitions
+/// survive from cell to cell.
 struct Kernel {
     child: Arc<Mutex<Child>>,
     stdin: ChildStdin,
@@ -529,6 +530,126 @@ for _line in _requests:
             _tb = _tb.tb_next
         traceback.print_exception(_type, _value, _tb, file=_err)
     _emit({'id': _current_id, 'ok': _ok, 'stdout': _out.getvalue(), 'stderr': _err.getvalue(), 'displays': _displays})
+"#;
+
+/// Julia counterpart of `KERNEL_DRIVER`, used by Oscar cells. Requests are
+/// length-prefixed (`TAU <id> <bytes>`) so the driver needs no JSON library;
+/// responses are one JSON line with escaped stdout/stderr.
+const JULIA_DRIVER: &str = r#"
+const TAU_IN = stdin
+const TAU_OUT = stdout
+const TAU_ERR = stderr
+const TAU_MAX_CAPTURE = 2_000_000
+# User code must not consume the protocol stream.
+redirect_stdin(devnull)
+
+function tau_json_string(text::AbstractString)
+    io = IOBuffer()
+    print(io, '"')
+    for c in text
+        if c == '"' || c == '\\'
+            print(io, '\\', c)
+        elseif c == '\n'
+            print(io, "\\n")
+        elseif c == '\r'
+            print(io, "\\r")
+        elseif c == '\t'
+            print(io, "\\t")
+        elseif Int(c) < 0x20
+            print(io, "\\u", lpad(string(UInt16(c), base = 16), 4, '0'))
+        else
+            print(io, c)
+        end
+    end
+    print(io, '"')
+    String(take!(io))
+end
+
+function tau_respond(id::AbstractString, ok::Bool, out::AbstractString, err::AbstractString)
+    println(
+        TAU_OUT,
+        "{\"id\":\"", id, "\",\"ok\":", ok ? "true" : "false",
+        ",\"stdout\":", tau_json_string(out),
+        ",\"stderr\":", tau_json_string(err), "}",
+    )
+    flush(TAU_OUT)
+end
+
+# Keep reading so the writer never blocks, but stop storing past the cap.
+function tau_read_capped(stream)
+    buffer = IOBuffer()
+    while !eof(stream)
+        data = readavailable(stream)
+        room = TAU_MAX_CAPTURE - position(buffer)
+        room > 0 && write(buffer, data[1:min(length(data), room)])
+    end
+    String(take!(buffer))
+end
+
+# Like tau_read_capped, but stops at a marker instead of waiting for EOF:
+# precompilation subprocesses can inherit the pipe and keep it open.
+function tau_read_until(stream, marker::Vector{UInt8})
+    buffer = IOBuffer()
+    pending = UInt8[]
+    while true
+        data = readavailable(stream)
+        isempty(data) && break
+        append!(pending, data)
+        index = findfirst(marker, pending)
+        if index !== nothing
+            stop = first(index) - 1
+            room = TAU_MAX_CAPTURE - position(buffer)
+            room > 0 && write(buffer, pending[1:min(stop, room)])
+            break
+        end
+        # Keep a tail in case the marker spans two reads.
+        keep = min(length(pending), length(marker) - 1)
+        emit = length(pending) - keep
+        if emit > 0
+            room = TAU_MAX_CAPTURE - position(buffer)
+            room > 0 && write(buffer, pending[1:min(emit, room)])
+            deleteat!(pending, 1:emit)
+        end
+    end
+    String(take!(buffer))
+end
+
+function tau_run_cell(id::AbstractString, code::AbstractString)
+    marker = collect(codeunits("TAU_END_$(time_ns())"))
+    out_read, out_write = redirect_stdout()
+    err_read, err_write = redirect_stderr()
+    out_task = @async tau_read_until(out_read, marker)
+    err_task = @async tau_read_until(err_read, marker)
+    ok = true
+    try
+        Base.include_string(Main, code, "<tau cell>")
+    catch exception
+        ok = false
+        showerror(stderr, exception, catch_backtrace())
+        println(stderr)
+    finally
+        write(out_write, marker)
+        write(err_write, marker)
+        redirect_stdout(TAU_OUT)
+        redirect_stderr(TAU_ERR)
+        close(out_write)
+        close(err_write)
+    end
+    tau_respond(id, ok, fetch(out_task), fetch(err_task))
+end
+
+function tau_main()
+    while !eof(TAU_IN)
+        header = readline(TAU_IN)
+        parts = split(header)
+        length(parts) < 3 && continue
+        count = tryparse(Int, parts[3])
+        count === nothing && continue
+        tau_run_cell(String(parts[2]), String(read(TAU_IN, count)))
+    end
+end
+
+tau_main()
 "#;
 
 /// Sage setup: import the Sage library, use its preparser, and route
@@ -688,32 +809,17 @@ struct KernelResponse {
     displays: Vec<Display>,
 }
 
-fn spawn_kernel(
-    language: &str,
-    executable: &str,
-    restricted: Option<bool>,
-) -> Result<Kernel, String> {
-    let preamble = if language == "sage" {
-        SAGE_PREAMBLE
-    } else {
-        ""
-    };
-    let driver = KERNEL_DRIVER.replace("__TAU_PREAMBLE__", preamble);
-
-    let mut command = command(executable);
-    if language == "sage" {
-        command.arg("-python");
-    }
-    command.args(["-u", "-c", &driver]);
-    apply_sandbox(&mut command, restricted);
+/// Wire up stdio, reader threads, and the kernel state for an already-built
+/// command. Shared by the line-protocol sessions and the raw Z3 session.
+fn start_session(mut command: Command, label: &str) -> Result<Kernel, String> {
     command
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
 
-    let mut child = command.spawn().map_err(|error| {
-        format!("Could not start the {language} session (`{executable}`): {error}")
-    })?;
+    let mut child = command
+        .spawn()
+        .map_err(|error| format!("Could not start the {label}: {error}"))?;
     let stdin = child
         .stdin
         .take()
@@ -754,20 +860,62 @@ fn spawn_kernel(
         }
     });
 
-    let mut kernel = Kernel {
+    Ok(Kernel {
         child: Arc::new(Mutex::new(child)),
         stdin,
         lines,
         stderr_log,
-    };
+    })
+}
+
+/// Send one cell to a session. Python and Sage use JSON lines; Julia uses a
+/// length-prefixed frame so its driver needs no JSON parser.
+fn write_kernel_request(
+    kernel: &mut Kernel,
+    language: &str,
+    id: &str,
+    code: &str,
+    label: &str,
+) -> std::io::Result<()> {
+    if language == "julia" {
+        write!(kernel.stdin, "TAU {id} {}\n{code}", code.len())?;
+    } else {
+        let request = serde_json::json!({"id": id, "code": code, "label": label});
+        writeln!(kernel.stdin, "{request}")?;
+    }
+    kernel.stdin.flush()
+}
+
+fn spawn_kernel(
+    language: &str,
+    executable: &str,
+    restricted: Option<bool>,
+) -> Result<Kernel, String> {
+    let mut command = command(executable);
+    match language {
+        "sage" => {
+            let driver = KERNEL_DRIVER.replace("__TAU_PREAMBLE__", SAGE_PREAMBLE);
+            command.args(["-python", "-u", "-c", &driver]);
+        }
+        "julia" => {
+            command.args(["--startup-file=no", "--history-file=no", "-e", JULIA_DRIVER]);
+        }
+        _ => {
+            let driver = KERNEL_DRIVER.replace("__TAU_PREAMBLE__", "");
+            command.args(["-u", "-c", &driver]);
+        }
+    }
+    apply_sandbox(&mut command, restricted);
+    let mut kernel = start_session(command, &format!("{language} session (`{executable}`)"))?;
 
     // Health check: make sure the interpreter actually started before the UI
     // waits on the first cell. Sage imports sage.all first, which can be slow.
-    let ping = serde_json::json!({"id": "__ping__", "code": "pass", "label": "<ping>"});
-    if writeln!(kernel.stdin, "{ping}")
-        .and_then(|_| kernel.stdin.flush())
-        .is_err()
-    {
+    let ping_code = if language == "julia" {
+        "nothing"
+    } else {
+        "pass"
+    };
+    if write_kernel_request(&mut kernel, language, "__ping__", ping_code, "<ping>").is_err() {
         kill_kernel(&kernel);
         return Err(format!("The {language} session exited while starting"));
     }
@@ -879,12 +1027,13 @@ fn run_in_kernel(
     let request_id = run_id
         .map(str::to_string)
         .unwrap_or_else(|| format!("k{}", KERNEL_REQUESTS.fetch_add(1, Ordering::Relaxed)));
-    let request = serde_json::json!({
-        "id": request_id,
-        "code": code,
-        "label": format!("<{language} cell>"),
-    });
-    if let Err(error) = writeln!(kernel.stdin, "{request}").and_then(|_| kernel.stdin.flush()) {
+    if let Err(error) = write_kernel_request(
+        &mut kernel,
+        language,
+        &request_id,
+        code,
+        &format!("<{language} cell>"),
+    ) {
         kill_kernel(&kernel);
         drop(kernel);
         drop_kernel(key, &kernel_handle);
@@ -1228,8 +1377,8 @@ fn run_lean(
 }
 
 /// Write `code` to a temporary script and run `bin` with `args` followed by the
-/// script path. One-shot runtimes (Macaulay2, Polymake, Oscar, and Z3) have no
-/// kernel driver, and each invocation starts from a fresh process.
+/// script path. One-shot runtimes (Macaulay2 and Polymake) have no kernel
+/// driver, and each invocation starts from a fresh process.
 #[allow(clippy::too_many_arguments)]
 fn run_source_file(
     code: &str,
@@ -1295,22 +1444,35 @@ fn run_polymake(
     executable: Option<String>,
     timeout_secs: Option<u64>,
     run_id: Option<String>,
+    session: Option<String>,
     app: tauri::AppHandle,
     restricted: Option<bool>,
 ) -> Result<RunResult, String> {
     let bin = resolve_executable(executable, "polymake");
     check_executable(&bin)?;
-    run_source_file(
-        &code,
-        ".pl",
-        "Polymake",
+    let key = format!(
+        "{}:polymake:{}:{}",
+        session.as_deref().unwrap_or("default"),
+        bin,
+        restricted.unwrap_or(false)
+    );
+    run_in_raw_session(
+        &key,
         &bin,
-        &["--script"],
-        timeout_secs,
-        run_id.as_deref(),
-        Some(&app),
-        restricted,
+        &code,
+        execution_timeout(timeout_secs),
+        RunContext {
+            run_id: run_id.as_deref(),
+            app: Some(&app),
+            restricted,
+        },
+        &POLYMAKE_SESSION,
     )
+    .map_err(|error| {
+        format!(
+            "Could not start Polymake (`{bin}`). Check the executable path in Settings. Details: {error}"
+        )
+    })
 }
 
 #[tauri::command]
@@ -1319,24 +1481,248 @@ fn run_oscar(
     executable: Option<String>,
     timeout_secs: Option<u64>,
     run_id: Option<String>,
+    session: Option<String>,
     app: tauri::AppHandle,
     restricted: Option<bool>,
 ) -> Result<RunResult, String> {
     let bin = resolve_executable(executable, "julia");
     check_executable(&bin)?;
-    // Skip the user's startup file so the notebook behaves the same on every
-    // machine; Oscar is loaded by the cell's own `using Oscar`.
-    run_source_file(
-        &code,
-        ".jl",
-        "Oscar",
+    // Oscar is Julia code. A persistent session keeps loaded packages and
+    // definitions alive instead of paying Julia's startup cost on every run.
+    let key = format!(
+        "{}:julia:{}:{}",
+        session.as_deref().unwrap_or("default"),
+        bin,
+        restricted.unwrap_or(false)
+    );
+    run_in_kernel(
+        &key,
+        "julia",
         &bin,
-        &["--startup-file=no"],
-        timeout_secs,
-        run_id.as_deref(),
-        Some(&app),
-        restricted,
+        &code,
+        execution_timeout(timeout_secs),
+        RunContext {
+            run_id: run_id.as_deref(),
+            app: Some(&app),
+            restricted,
+        },
     )
+    .map_err(|error| {
+        format!(
+            "Could not start Oscar (`{bin}`). Check the executable path in Settings. Details: {error}"
+        )
+    })
+}
+
+/// A line-oriented session without a JSON driver (Z3 and Polymake).
+struct RawSessionSpec {
+    /// Arguments that start the runtime in interactive stdin mode.
+    args: &'static [&'static str],
+    /// Human-readable runtime name for messages.
+    label: &'static str,
+    /// Optional setup written before every request (idempotent).
+    setup: Option<&'static str>,
+    /// Text appended after a cell that marks the end of its output.
+    sentinel: fn(&str) -> String,
+    /// Whether some output reports an error.
+    failed: fn(&str) -> bool,
+}
+
+fn z3_sentinel(token: &str) -> String {
+    format!("(echo \"{token}\")")
+}
+
+fn z3_failed(output: &str) -> bool {
+    output.contains("(error")
+}
+
+fn polymake_sentinel(token: &str) -> String {
+    format!("print \"{token}\\n\";")
+}
+
+fn polymake_failed(output: &str) -> bool {
+    output
+        .lines()
+        .any(|line| line.trim_start().starts_with("polymake:") && line.contains("ERROR"))
+}
+
+const Z3_SESSION: RawSessionSpec = RawSessionSpec {
+    args: &["-in", "-smt2"],
+    label: "Z3",
+    setup: None,
+    sentinel: z3_sentinel,
+    failed: z3_failed,
+};
+
+const POLYMAKE_SESSION: RawSessionSpec = RawSessionSpec {
+    // Start with the polytope application, which the starter cells use;
+    // further applications can be loaded from a cell.
+    args: &["-A", "polytope", "-"],
+    label: "Polymake",
+    setup: Some("$| = 1;\n"),
+    sentinel: polymake_sentinel,
+    failed: polymake_failed,
+};
+
+/// Run code in a persistent line-oriented process so state carries over
+/// between cells. A unique sentinel printed after the cell marks the end of
+/// its output.
+fn run_in_raw_session(
+    key: &str,
+    executable: &str,
+    code: &str,
+    limit: Duration,
+    context: RunContext<'_>,
+    spec: &RawSessionSpec,
+) -> Result<RunResult, String> {
+    let label = spec.label;
+    let RunContext {
+        run_id,
+        app,
+        restricted,
+    } = context;
+    let kernel_handle = {
+        let mut kernels = KERNELS
+            .lock()
+            .map_err(|_| format!("The {label} session is unavailable"))?;
+        match kernels.get(key) {
+            Some((kernel, _, _)) => kernel.clone(),
+            None => {
+                let mut command = command(executable);
+                command.args(spec.args);
+                apply_sandbox(&mut command, restricted);
+                let kernel = Arc::new(Mutex::new(start_session(
+                    command,
+                    &format!("{label} session (`{executable}`)"),
+                )?));
+                let child = kernel
+                    .lock()
+                    .map_err(|_| format!("The {label} session is unavailable"))?
+                    .child
+                    .clone();
+                let epoch = KERNEL_EPOCH.load(Ordering::SeqCst);
+                kernels.insert(key.to_string(), (kernel.clone(), child, epoch));
+                kernel
+            }
+        }
+    };
+    let mut kernel = kernel_handle
+        .lock()
+        .map_err(|_| format!("The {label} session is unavailable"))?;
+
+    let sentinel = format!(
+        "TAU_DONE_{}",
+        KERNEL_REQUESTS.fetch_add(1, Ordering::Relaxed)
+    );
+    let request = format!(
+        "{}{}\n{}\n",
+        spec.setup.unwrap_or(""),
+        code.trim_end(),
+        (spec.sentinel)(&sentinel)
+    );
+    if let Err(error) = kernel
+        .stdin
+        .write_all(request.as_bytes())
+        .and_then(|_| kernel.stdin.flush())
+    {
+        kill_kernel(&kernel);
+        drop(kernel);
+        drop_kernel(key, &kernel_handle);
+        return Err(format!(
+            "The {label} session ended before the cell could run: {error}"
+        ));
+    }
+
+    let cancelled = Arc::new(AtomicBool::new(false));
+    let process = Arc::new(RunningProcess {
+        child: kernel.child.clone(),
+        cancelled: cancelled.clone(),
+        // These runtimes have no driver to acknowledge SIGINT, so cancel kills
+        // the process and the next run starts a fresh session.
+        interruptible: false,
+    });
+    if let Some(id) = run_id {
+        if let Ok(mut running) = RUNNING.lock() {
+            running.insert(id.to_string(), process);
+        }
+    }
+
+    let started = Instant::now();
+    let mut output = String::new();
+    let mut completed = false;
+    let mut timed_out = false;
+    loop {
+        let remaining = limit.saturating_sub(started.elapsed());
+        if remaining.is_zero() {
+            timed_out = true;
+            break;
+        }
+        match kernel.lines.recv_timeout(remaining) {
+            Ok(line) => {
+                if line.trim() == sentinel {
+                    completed = true;
+                    break;
+                }
+                if let Some(app) = app {
+                    emit_run_output(app, run_id, "stdout", &format!("{line}\n"));
+                }
+                output.push_str(&line);
+                output.push('\n');
+            }
+            Err(RecvTimeoutError::Timeout) => {
+                timed_out = true;
+                break;
+            }
+            Err(RecvTimeoutError::Disconnected) => break,
+        }
+    }
+
+    if let Some(id) = run_id {
+        if let Ok(mut running) = RUNNING.lock() {
+            running.remove(id);
+        }
+    }
+
+    let was_cancelled = cancelled.load(Ordering::SeqCst);
+    if completed && !was_cancelled {
+        let errors = kernel
+            .stderr_log
+            .lock()
+            .map(|mut log| std::mem::take(&mut *log))
+            .unwrap_or_default();
+        let success = !(spec.failed)(&output) && !(spec.failed)(&errors);
+        return Ok(RunResult::new(output, errors, success, false));
+    }
+
+    kill_kernel(&kernel);
+    let log = kernel
+        .stderr_log
+        .lock()
+        .map(|log| log.clone())
+        .unwrap_or_default();
+    drop(kernel);
+    drop_kernel(key, &kernel_handle);
+
+    let mut stderr = String::new();
+    if was_cancelled {
+        stderr.push_str(&format!(
+            "Execution cancelled; the {label} session was restarted."
+        ));
+    } else if timed_out {
+        stderr.push_str(&format!(
+            "Execution timed out after {} second(s); the {label} session was restarted.",
+            limit.as_secs()
+        ));
+    } else {
+        stderr.push_str(&format!("The {label} session ended unexpectedly."));
+        if !log.trim().is_empty() {
+            stderr.push_str("\n\n");
+            stderr.push_str(log.trim());
+        }
+    }
+    let mut result = RunResult::new(output, stderr, false, timed_out);
+    result.cancelled = was_cancelled;
+    Ok(result)
 }
 
 #[tauri::command]
@@ -1345,23 +1731,35 @@ fn run_z3(
     executable: Option<String>,
     timeout_secs: Option<u64>,
     run_id: Option<String>,
+    session: Option<String>,
     app: tauri::AppHandle,
     restricted: Option<bool>,
 ) -> Result<RunResult, String> {
     let bin = resolve_executable(executable, "z3");
     check_executable(&bin)?;
-    // Z3 picks SMT-LIB2 from the `.smt2` extension.
-    run_source_file(
-        &code,
-        ".smt2",
-        "Z3",
+    let key = format!(
+        "{}:z3:{}:{}",
+        session.as_deref().unwrap_or("default"),
+        bin,
+        restricted.unwrap_or(false)
+    );
+    run_in_raw_session(
+        &key,
         &bin,
-        &[],
-        timeout_secs,
-        run_id.as_deref(),
-        Some(&app),
-        restricted,
+        &code,
+        execution_timeout(timeout_secs),
+        RunContext {
+            run_id: run_id.as_deref(),
+            app: Some(&app),
+            restricted,
+        },
+        &Z3_SESSION,
     )
+    .map_err(|error| {
+        format!(
+            "Could not start Z3 (`{bin}`). Check the executable path in Settings. Details: {error}"
+        )
+    })
 }
 
 /// Remember a freshly exported PDF, removing any previous export first. Only
@@ -2109,46 +2507,134 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn z3_solves_smt2_scripts() {
+    fn z3_session_keeps_assertions_between_runs() {
         if !runtime_available("z3") {
             return;
         }
-        let result = run_source_file(
-            "(declare-const x Int)\n(assert (> x 3))\n(check-sat)\n",
-            ".smt2",
-            "Z3",
+        let key = format!("test-z3-continuity-{}", std::process::id());
+        let first = run_in_raw_session(
+            &key,
             "z3",
-            &[],
-            Some(30),
-            None,
-            None,
-            None,
+            "(declare-const x Int)\n(assert (= x 7))",
+            Duration::from_secs(30),
+            RunContext {
+                run_id: None,
+                app: None,
+                restricted: None,
+            },
+            &Z3_SESSION,
         )
-        .expect("z3 should run");
-        assert!(result.success, "{}", result.stderr);
-        assert!(result.stdout.contains("sat"), "{}", result.stdout);
+        .expect("z3 should start");
+        assert!(first.success, "{}", first.stderr);
+        let second = run_in_raw_session(
+            &key,
+            "z3",
+            "(check-sat)\n(get-value (x))",
+            Duration::from_secs(30),
+            RunContext {
+                run_id: None,
+                app: None,
+                restricted: None,
+            },
+            &Z3_SESSION,
+        )
+        .expect("z3 should respond");
+        stop_test_kernel(&key);
+        assert!(second.success, "{}", second.stderr);
+        assert!(second.stdout.contains("sat"), "{}", second.stdout);
+        assert!(second.stdout.contains('7'), "{}", second.stdout);
     }
 
     #[cfg(unix)]
     #[test]
-    fn julia_runs_scripts() {
+    fn polymake_session_keeps_definitions_between_runs() {
+        if !runtime_available("polymake") {
+            return;
+        }
+        let key = format!("test-polymake-continuity-{}", std::process::id());
+        let first = run_in_raw_session(
+            &key,
+            "polymake",
+            "$c = cube(3);\nprint $c->F_VECTOR, \"\\n\";",
+            Duration::from_secs(60),
+            RunContext {
+                run_id: None,
+                app: None,
+                restricted: None,
+            },
+            &POLYMAKE_SESSION,
+        )
+        .expect("polymake should start");
+        assert!(first.success, "{} {}", first.stdout, first.stderr);
+        let second = run_in_raw_session(
+            &key,
+            "polymake",
+            "print $c->FACETS;",
+            Duration::from_secs(60),
+            RunContext {
+                run_id: None,
+                app: None,
+                restricted: None,
+            },
+            &POLYMAKE_SESSION,
+        )
+        .expect("polymake should respond");
+        let broken = run_in_raw_session(
+            &key,
+            "polymake",
+            "$bad = ;",
+            Duration::from_secs(60),
+            RunContext {
+                run_id: None,
+                app: None,
+                restricted: None,
+            },
+            &POLYMAKE_SESSION,
+        )
+        .expect("polymake should report the error");
+        stop_test_kernel(&key);
+        assert!(second.success, "{} {}", second.stdout, second.stderr);
+        assert!(second.stdout.contains("1 1 0 0"), "{}", second.stdout);
+        assert!(!broken.success, "{}", broken.stdout);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn julia_session_keeps_definitions_between_runs() {
         if !runtime_available("julia") {
             return;
         }
-        let result = run_source_file(
-            "println(2 + 2)\n",
-            ".jl",
-            "Oscar",
+        let key = format!("test-julia-continuity-{}", std::process::id());
+        let first = run_in_kernel(
+            &key,
             "julia",
-            &["--startup-file=no"],
-            Some(120),
-            None,
-            None,
-            None,
+            "julia",
+            "x = 41\ndouble(value) = 2value",
+            Duration::from_secs(60),
+            RunContext {
+                run_id: None,
+                app: None,
+                restricted: None,
+            },
         )
-        .expect("julia should run");
-        assert!(result.success, "{}", result.stderr);
-        assert!(result.stdout.contains('4'), "{}", result.stdout);
+        .expect("julia should start");
+        assert!(first.success, "{}", first.stderr);
+        let second = run_in_kernel(
+            &key,
+            "julia",
+            "julia",
+            "println(double(x) + 1)",
+            Duration::from_secs(60),
+            RunContext {
+                run_id: None,
+                app: None,
+                restricted: None,
+            },
+        )
+        .expect("julia should respond");
+        stop_test_kernel(&key);
+        assert!(second.success, "{}", second.stderr);
+        assert!(second.stdout.contains("83"), "{}", second.stdout);
     }
 
     #[cfg(unix)]

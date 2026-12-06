@@ -47,7 +47,7 @@ const DEFAULT_SOURCES: Record<CellKind, string> = {
   sage: 'print(2 + 2)',
   python: 'from fractions import Fraction\n\nprint(Fraction(1, 2) + Fraction(1, 3))',
   macaulay2: 'R = QQ[x,y]\nI = ideal(x^2 - y, y^3)\n<< "Ideal: " << I << endl',
-  polymake: 'use application "polytope";\nmy $c = cube(3);\nprint $c->FACETS;',
+  polymake: 'use application "polytope";\n$c = cube(3);\nprint $c->FACETS;',
   oscar: 'using Oscar\nR, (x, y) = polynomial_ring(QQ, ["x", "y"])\nf = x^2 - y\ng = x * y\nprintln("gcd = ", gcd(f, g))',
   z3: '(declare-const x Int)\n(declare-const y Int)\n(assert (= (+ x y) 10))\n(assert (> x y))\n(check-sat)\n(get-model)',
   lean: 'example (n : Nat) : n + 0 = n := rfl',

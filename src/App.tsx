@@ -127,20 +127,17 @@ function baseName(path: string): string {
 }
 
 /** One-shot script runtimes: each run is a fresh process with prepended context. */
-type ScriptRuntimeKind = 'macaulay2' | 'polymake' | 'oscar' | 'z3';
+type ScriptRuntimeKind = 'macaulay2';
 
 const SCRIPT_RUNTIMES: Record<
   ScriptRuntimeKind,
   {
     command: string;
     label: string;
-    pathSetting: 'macaulay2Path' | 'polymakePath' | 'juliaPath' | 'z3Path';
+    pathSetting: 'macaulay2Path';
   }
 > = {
   macaulay2: { command: 'run_macaulay2', label: 'Macaulay2', pathSetting: 'macaulay2Path' },
-  polymake: { command: 'run_polymake', label: 'Polymake', pathSetting: 'polymakePath' },
-  oscar: { command: 'run_oscar', label: 'Oscar', pathSetting: 'juliaPath' },
-  z3: { command: 'run_z3', label: 'Z3', pathSetting: 'z3Path' },
 };
 
 function isScriptRuntime(kind: CellKind): kind is ScriptRuntimeKind {
@@ -709,6 +706,33 @@ export default function App() {
           result = await invoke<RunResult>('run_python', {
             code: cell.source,
             executable: settings.pythonPath,
+            timeoutSecs: settings.timeoutSecs,
+            runId,
+            session,
+            restricted: settings.restrictedNetwork,
+          });
+        } else if (cell.kind === 'polymake') {
+          result = await invoke<RunResult>('run_polymake', {
+            code: cell.source,
+            executable: settings.polymakePath,
+            timeoutSecs: settings.timeoutSecs,
+            runId,
+            session,
+            restricted: settings.restrictedNetwork,
+          });
+        } else if (cell.kind === 'oscar') {
+          result = await invoke<RunResult>('run_oscar', {
+            code: cell.source,
+            executable: settings.juliaPath,
+            timeoutSecs: settings.timeoutSecs,
+            runId,
+            session,
+            restricted: settings.restrictedNetwork,
+          });
+        } else if (cell.kind === 'z3') {
+          result = await invoke<RunResult>('run_z3', {
+            code: cell.source,
+            executable: settings.z3Path,
             timeoutSecs: settings.timeoutSecs,
             runId,
             session,
@@ -1942,7 +1966,14 @@ export default function App() {
     () => new Set(staleCellIds(doc.cells, runSources)),
     [doc.cells, runSources],
   );
-  const hasCodeCells = doc.cells.some((cell) => cell.kind === 'python' || cell.kind === 'sage');
+  const hasCodeCells = doc.cells.some(
+    (cell) =>
+      cell.kind === 'python' ||
+      cell.kind === 'sage' ||
+      cell.kind === 'polymake' ||
+      cell.kind === 'oscar' ||
+      cell.kind === 'z3',
+  );
   const failedCell = doc.cells.find(
     (cell) => cell.status === 'error' && !busyCells.has(cell.id),
   );
@@ -2004,7 +2035,7 @@ export default function App() {
       id: 'restart-session',
       label: 'Restart code session',
       group: 'Notebook',
-      keywords: 'kernel memory python sage reset clear',
+      keywords: 'kernel memory python sage julia oscar z3 reset clear',
       icon: <RotateCcw size={13} />,
       run: () => void restartSession(),
     },
