@@ -1,66 +1,38 @@
 import { STORAGE_KEYS } from './storageKeys';
+import { RUNTIME_EXECUTABLE_DEFAULTS, RUNTIMES } from './runtimes';
 import type { Cell, CellKind, RuntimeSettings, TauDocument } from '../types';
 
 export const CELL_KINDS: readonly CellKind[] = [
   'text',
   'markdown',
   'latex',
-  'sage',
-  'python',
-  'macaulay2',
-  'polymake',
-  'oscar',
-  'z3',
-  'lean',
+  ...RUNTIMES.map((runtime) => runtime.kind),
 ];
 
 export const CELL_LABELS: Record<CellKind, string> = {
   text: 'Text',
   markdown: 'Markdown',
   latex: 'LaTeX',
-  sage: 'SageMath',
-  python: 'Python',
-  macaulay2: 'Macaulay2',
-  polymake: 'Polymake',
-  oscar: 'Oscar',
-  z3: 'Z3',
-  lean: 'Lean 4',
-};
+  ...Object.fromEntries(RUNTIMES.map((runtime) => [runtime.kind, runtime.label])),
+} as Record<CellKind, string>;
 
 const CELL_EDITOR_LABELS: Record<CellKind, string> = {
   text: 'Plain text',
   markdown: 'Markdown',
   latex: 'LaTeX',
-  sage: 'SageMath · Python',
-  python: 'Python 3',
-  macaulay2: 'Macaulay2',
-  polymake: 'Polymake',
-  oscar: 'Oscar · Julia',
-  z3: 'Z3 · SMT-LIB2',
-  lean: 'Lean 4',
-};
+  ...Object.fromEntries(RUNTIMES.map((runtime) => [runtime.kind, runtime.editorLabel])),
+} as Record<CellKind, string>;
 
 const DEFAULT_SOURCES: Record<CellKind, string> = {
   text: 'Plain notes. Markdown and math are not rendered in a text cell.',
-  markdown: '## Section\n\nWrite your notes here. Inline math such as $e^{i\\pi} + 1 = 0$ renders in the preview.',
+  markdown:
+    '## Section\n\nWrite your notes here. Inline math such as $e^{i\\pi} + 1 = 0$ renders in the preview.',
   latex: '\\[ a^2 + b^2 = c^2 \\]',
-  sage: 'print(2 + 2)',
-  python: 'from fractions import Fraction\n\nprint(Fraction(1, 2) + Fraction(1, 3))',
-  macaulay2: 'R = QQ[x,y]\nI = ideal(x^2 - y, y^3)\n<< "Ideal: " << I << endl',
-  polymake: 'use application "polytope";\n$c = cube(3);\nprint $c->FACETS;',
-  oscar: 'using Oscar\nR, (x, y) = polynomial_ring(QQ, ["x", "y"])\nf = x^2 - y\ng = x * y\nprintln("gcd = ", gcd(f, g))',
-  z3: '(declare-const x Int)\n(declare-const y Int)\n(assert (= (+ x y) 10))\n(assert (> x y))\n(check-sat)\n(get-model)',
-  lean: 'example (n : Nat) : n + 0 = n := rfl',
-};
+  ...Object.fromEntries(RUNTIMES.map((runtime) => [runtime.kind, runtime.defaultSource])),
+} as Record<CellKind, string>;
 
 export const DEFAULT_SETTINGS: RuntimeSettings = {
-  sagePath: 'sage',
-  pythonPath: 'python3',
-  macaulay2Path: 'M2',
-  polymakePath: 'polymake',
-  juliaPath: 'julia',
-  z3Path: 'z3',
-  leanPath: 'lean',
+  ...RUNTIME_EXECUTABLE_DEFAULTS,
   latexPath: 'pdflatex',
   leanProject: '',
   timeoutSecs: 120,

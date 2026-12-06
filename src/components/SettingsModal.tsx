@@ -2,6 +2,7 @@ import { useCallback, useRef, useState } from 'react';
 import { FolderOpen, RefreshCw, X } from 'lucide-react';
 import { open as openDialog } from '@tauri-apps/plugin-dialog';
 import type { CellLayout, RuntimeSettings, ToolStatus } from '../types';
+import { RUNTIMES } from '../lib/runtimes';
 import { useModalFocus } from '../lib/modalFocus';
 
 export type SettingsTab = 'runtimes' | 'lean' | 'latex' | 'advanced';
@@ -158,48 +159,19 @@ export function SettingsModal({
         <div className="settings-body" role="tabpanel">
           {tab === 'runtimes' && (
             <>
-              <PathField
-                label="SageMath executable"
-                value={settings.sagePath}
-                placeholder="/opt/homebrew/bin/sage"
-                onChange={(sagePath) => onChange({ sagePath })}
-              />
-              <PathField
-                label="Python executable"
-                value={settings.pythonPath}
-                placeholder="python3"
-                onChange={(pythonPath) => onChange({ pythonPath })}
-              />
-              <PathField
-                label="Macaulay2 executable"
-                value={settings.macaulay2Path}
-                placeholder="/opt/homebrew/bin/M2"
-                onChange={(macaulay2Path) => onChange({ macaulay2Path })}
-              />
-              <PathField
-                label="Polymake executable"
-                value={settings.polymakePath}
-                placeholder="/opt/homebrew/bin/polymake"
-                onChange={(polymakePath) => onChange({ polymakePath })}
-              />
-              <PathField
-                label="Julia (Oscar) executable"
-                value={settings.juliaPath}
-                placeholder="/opt/homebrew/bin/julia"
-                onChange={(juliaPath) => onChange({ juliaPath })}
-              />
-              <PathField
-                label="Z3 executable"
-                value={settings.z3Path}
-                placeholder="/opt/homebrew/bin/z3"
-                onChange={(z3Path) => onChange({ z3Path })}
-              />
-              <PathField
-                label="Lean executable"
-                value={settings.leanPath}
-                placeholder="/Users/you/.elan/bin/lean"
-                onChange={(leanPath) => onChange({ leanPath })}
-              />
+              {RUNTIMES.map((runtime) => (
+                <PathField
+                  key={runtime.kind}
+                  label={runtime.settingsLabel}
+                  value={settings[runtime.executableSetting]}
+                  placeholder={runtime.settingsPlaceholder}
+                  onChange={(value) =>
+                    onChange({
+                      [runtime.executableSetting]: value,
+                    } as Partial<RuntimeSettings>)
+                  }
+                />
+              ))}
               <PathField
                 label="LaTeX engine"
                 value={settings.latexPath}
@@ -208,48 +180,15 @@ export function SettingsModal({
               />
 
               <div className="runtime-checks">
-                <ToolState
-                  label="SageMath"
-                  available={tools.sage}
-                  detail={tools.versions?.sage}
-                  hint={tools.paths?.sage}
-                />
-                <ToolState
-                  label="Python"
-                  available={tools.python}
-                  detail={tools.versions?.python}
-                  hint={tools.paths?.python}
-                />
-                <ToolState
-                  label="Macaulay2"
-                  available={tools.macaulay2}
-                  detail={tools.versions?.macaulay2}
-                  hint={tools.paths?.macaulay2}
-                />
-                <ToolState
-                  label="Polymake"
-                  available={tools.polymake}
-                  detail={tools.versions?.polymake}
-                  hint={tools.paths?.polymake}
-                />
-                <ToolState
-                  label="Oscar (Julia)"
-                  available={tools.oscar}
-                  detail={tools.versions?.oscar}
-                  hint={tools.paths?.oscar}
-                />
-                <ToolState
-                  label="Z3"
-                  available={tools.z3}
-                  detail={tools.versions?.z3}
-                  hint={tools.paths?.z3}
-                />
-                <ToolState
-                  label="Lean"
-                  available={tools.lean}
-                  detail={tools.versions?.lean}
-                  hint={tools.paths?.lean}
-                />
+                {RUNTIMES.map((runtime) => (
+                  <ToolState
+                    key={runtime.kind}
+                    label={runtime.toolLabel}
+                    available={tools[runtime.tool]}
+                    detail={tools.versions?.[runtime.tool]}
+                    hint={tools.paths?.[runtime.tool]}
+                  />
+                ))}
                 <ToolState
                   label="LaTeX"
                   available={tools.pdflatex}

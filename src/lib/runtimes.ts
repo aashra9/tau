@@ -1,0 +1,192 @@
+import type { CellKind, RuntimeSettings } from '../types';
+
+/** Settings keys that hold an executable for a runnable runtime. */
+export type RuntimeExecutableSetting =
+  | 'sagePath'
+  | 'pythonPath'
+  | 'macaulay2Path'
+  | 'polymakePath'
+  | 'juliaPath'
+  | 'z3Path'
+  | 'leanPath';
+
+/** One runnable cell type and everything the UI needs to know about it. */
+export interface RuntimeDescriptor {
+  kind: CellKind;
+  /** Name shown in menus and the cell picker. */
+  label: string;
+  /** Subtitle above the source editor. */
+  editorLabel: string;
+  /** Seed text for a newly created cell. */
+  defaultSource: string;
+  /** Settings key holding the executable path. */
+  executableSetting: RuntimeExecutableSetting;
+  /** Executable used when the setting is unset. */
+  executableDefault: string;
+  /** Backend session name used by per-runtime restarts. */
+  session: string;
+  /** `ToolStatus` flag that reports whether this runtime is installed. */
+  tool: 'sage' | 'python' | 'macaulay2' | 'polymake' | 'oscar' | 'z3' | 'lean';
+  /** Shared-context group for stale markers (Python and Sage share one). */
+  staleGroup: string;
+  /** Markdown export fence language and metadata label. */
+  fence: string;
+  meta: string;
+  /** Cell picker description and search keywords. */
+  description: string;
+  keywords: string;
+  /** Label above the executable field in Settings. */
+  settingsLabel: string;
+  /** Placeholder for the executable field. */
+  settingsPlaceholder: string;
+  /** Label in the runtime detection list. */
+  toolLabel: string;
+}
+
+/** Every executable cell type, in the order shown in the UI. */
+export const RUNTIMES: readonly RuntimeDescriptor[] = [
+  {
+    kind: 'sage',
+    label: 'SageMath',
+    editorLabel: 'SageMath · Python',
+    defaultSource: 'print(2 + 2)',
+    executableSetting: 'sagePath',
+    executableDefault: 'sage',
+    session: 'sage',
+    tool: 'sage',
+    staleGroup: 'code',
+    fence: 'python',
+    meta: 'SageMath',
+    description: 'Run SageMath locally',
+    keywords: 'sage math python',
+    settingsLabel: 'SageMath executable',
+    settingsPlaceholder: '/opt/homebrew/bin/sage',
+    toolLabel: 'SageMath',
+  },
+  {
+    kind: 'python',
+    label: 'Python',
+    editorLabel: 'Python 3',
+    defaultSource:
+      'from fractions import Fraction\n\nprint(Fraction(1, 2) + Fraction(1, 3))',
+    executableSetting: 'pythonPath',
+    executableDefault: 'python3',
+    session: 'python',
+    tool: 'python',
+    staleGroup: 'code',
+    fence: 'python',
+    meta: 'Python',
+    description: 'Run Python 3 locally',
+    keywords: 'py code',
+    settingsLabel: 'Python executable',
+    settingsPlaceholder: 'python3',
+    toolLabel: 'Python',
+  },
+  {
+    kind: 'macaulay2',
+    label: 'Macaulay2',
+    editorLabel: 'Macaulay2',
+    defaultSource: 'R = QQ[x,y]\nI = ideal(x^2 - y, y^3)\n<< "Ideal: " << I << endl',
+    executableSetting: 'macaulay2Path',
+    executableDefault: 'M2',
+    session: 'macaulay2',
+    tool: 'macaulay2',
+    staleGroup: 'macaulay2',
+    fence: 'macaulay2',
+    meta: 'Macaulay2',
+    description: 'Run Macaulay2 locally',
+    keywords: 'm2 algebra ideal groebner',
+    settingsLabel: 'Macaulay2 executable',
+    settingsPlaceholder: '/opt/homebrew/bin/M2',
+    toolLabel: 'Macaulay2',
+  },
+  {
+    kind: 'polymake',
+    label: 'Polymake',
+    editorLabel: 'Polymake',
+    defaultSource: 'use application "polytope";\n$c = cube(3);\nprint $c->FACETS;',
+    executableSetting: 'polymakePath',
+    executableDefault: 'polymake',
+    session: 'polymake',
+    tool: 'polymake',
+    staleGroup: 'polymake',
+    fence: 'polymake',
+    meta: 'Polymake',
+    description: 'Run Polymake locally',
+    keywords: 'polytope combinatorics perl',
+    settingsLabel: 'Polymake executable',
+    settingsPlaceholder: '/opt/homebrew/bin/polymake',
+    toolLabel: 'Polymake',
+  },
+  {
+    kind: 'oscar',
+    label: 'Oscar',
+    editorLabel: 'Oscar · Julia',
+    defaultSource:
+      'using Oscar\nR, (x, y) = polynomial_ring(QQ, ["x", "y"])\nf = x^2 - y\ng = x * y\nprintln("gcd = ", gcd(f, g))',
+    executableSetting: 'juliaPath',
+    executableDefault: 'julia',
+    session: 'julia',
+    tool: 'oscar',
+    staleGroup: 'oscar',
+    fence: 'julia',
+    meta: 'Oscar',
+    description: 'Run Oscar (Julia) locally',
+    keywords: 'julia cas algebra',
+    settingsLabel: 'Julia (Oscar) executable',
+    settingsPlaceholder: '/opt/homebrew/bin/julia',
+    toolLabel: 'Oscar (Julia)',
+  },
+  {
+    kind: 'z3',
+    label: 'Z3',
+    editorLabel: 'Z3 · SMT-LIB2',
+    defaultSource:
+      '(declare-const x Int)\n(declare-const y Int)\n(assert (= (+ x y) 10))\n(assert (> x y))\n(check-sat)\n(get-model)',
+    executableSetting: 'z3Path',
+    executableDefault: 'z3',
+    session: 'z3',
+    tool: 'z3',
+    staleGroup: 'z3',
+    fence: 'smt2',
+    meta: 'Z3',
+    description: 'Solve SMT-LIB2 with Z3 locally',
+    keywords: 'smt solver theorem prover',
+    settingsLabel: 'Z3 executable',
+    settingsPlaceholder: '/opt/homebrew/bin/z3',
+    toolLabel: 'Z3',
+  },
+  {
+    kind: 'lean',
+    label: 'Lean 4',
+    editorLabel: 'Lean 4',
+    defaultSource: 'example (n : Nat) : n + 0 = n := rfl',
+    executableSetting: 'leanPath',
+    executableDefault: 'lean',
+    session: 'lean',
+    tool: 'lean',
+    staleGroup: 'lean',
+    fence: 'lean',
+    meta: 'Lean 4',
+    description: 'Check Lean 4 proofs locally',
+    keywords: 'proof theorem',
+    settingsLabel: 'Lean executable',
+    settingsPlaceholder: '/Users/you/.elan/bin/lean',
+    toolLabel: 'Lean',
+  },
+];
+
+const BY_KIND: Readonly<Partial<Record<CellKind, RuntimeDescriptor>>> = Object.fromEntries(
+  RUNTIMES.map((runtime) => [runtime.kind, runtime]),
+);
+
+export function runtimeFor(kind: CellKind): RuntimeDescriptor | undefined {
+  return BY_KIND[kind];
+}
+
+/** Executable defaults, spread into `DEFAULT_SETTINGS`. */
+export const RUNTIME_EXECUTABLE_DEFAULTS: Readonly<
+  Pick<RuntimeSettings, RuntimeExecutableSetting>
+> = Object.fromEntries(
+  RUNTIMES.map((runtime) => [runtime.executableSetting, runtime.executableDefault]),
+) as Pick<RuntimeSettings, RuntimeExecutableSetting>;

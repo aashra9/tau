@@ -59,6 +59,7 @@ import {
   uid,
 } from './lib/document';
 import { buildSearchMatches, type SearchMatch } from './lib/search';
+import { RUNTIMES } from './lib/runtimes';
 import {
   isDiskConflict,
   knownDocumentStamp,
@@ -101,15 +102,13 @@ import type {
 const IN_TAURI = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
 
 /** Which backend session each executable cell kind uses. */
-const SESSION_RUNTIMES: Partial<Record<CellKind, { runtime: string; label: string }>> = {
-  sage: { runtime: 'sage', label: 'SageMath' },
-  python: { runtime: 'python', label: 'Python' },
-  macaulay2: { runtime: 'macaulay2', label: 'Macaulay2' },
-  polymake: { runtime: 'polymake', label: 'Polymake' },
-  oscar: { runtime: 'julia', label: 'Oscar' },
-  z3: { runtime: 'z3', label: 'Z3' },
-  lean: { runtime: 'lean', label: 'Lean' },
-};
+const SESSION_RUNTIMES: Partial<Record<CellKind, { runtime: string; label: string }>> =
+  Object.fromEntries(
+    RUNTIMES.map((runtime) => [
+      runtime.kind,
+      { runtime: runtime.session, label: runtime.label },
+    ]),
+  );
 
 function downloadFile(name: string, text: string, type = 'application/json') {
   const blob = new Blob([text], { type });

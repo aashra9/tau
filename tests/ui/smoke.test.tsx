@@ -172,7 +172,7 @@ describe('cell displays', () => {
     expect(frame.src.startsWith('blob:')).toBe(true);
   });
 
-  it('renders 3D scene displays natively', () => {
+  it('renders 3D scene displays natively', async () => {
     renderCell({
       id: 'scene',
       kind: 'sage',
@@ -193,7 +193,7 @@ describe('cell displays', () => {
     });
     expect(document.querySelector('.output-scene')).toBeTruthy();
     // jsdom has no WebGL; the viewer falls back to an explanatory message.
-    expect(screen.getByText(/needs WebGL/)).toBeTruthy();
+    expect(await screen.findByText(/needs WebGL/)).toBeTruthy();
   });
 });
 

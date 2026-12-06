@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Search, X } from 'lucide-react';
 import type { CellKind } from '../types';
 import { CELL_LABELS } from '../lib/document';
+import { RUNTIMES } from '../lib/runtimes';
 import { loadPreference, savePreference } from '../lib/preferences';
 import { STORAGE_KEYS } from '../lib/storageKeys';
 import { useModalFocus } from '../lib/modalFocus';
@@ -18,13 +19,11 @@ const OPTIONS: ReadonlyArray<{ kind: CellKind; description: string; keywords: st
   { kind: 'text', description: 'Plain notes without rendering', keywords: 'plain note' },
   { kind: 'markdown', description: 'Prose, lists, code and inline math', keywords: 'md prose' },
   { kind: 'latex', description: 'Rendered LaTeX and display math', keywords: 'tex math' },
-  { kind: 'sage', description: 'Run SageMath locally', keywords: 'sage math python' },
-  { kind: 'python', description: 'Run Python 3 locally', keywords: 'py code' },
-  { kind: 'macaulay2', description: 'Run Macaulay2 locally', keywords: 'm2 algebra ideal groebner' },
-  { kind: 'polymake', description: 'Run Polymake locally', keywords: 'polytope combinatorics perl' },
-  { kind: 'oscar', description: 'Run Oscar (Julia) locally', keywords: 'julia cas algebra' },
-  { kind: 'z3', description: 'Solve SMT-LIB2 with Z3 locally', keywords: 'smt solver theorem prover' },
-  { kind: 'lean', description: 'Check Lean 4 proofs locally', keywords: 'proof theorem' },
+  ...RUNTIMES.map((runtime) => ({
+    kind: runtime.kind,
+    description: runtime.description,
+    keywords: runtime.keywords,
+  })),
 ];
 
 export function AddCellModal({ onPick, onClose }: AddCellModalProps) {

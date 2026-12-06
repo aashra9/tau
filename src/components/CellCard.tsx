@@ -1,5 +1,7 @@
 import {
+  lazy,
   memo,
+  Suspense,
   useCallback,
   useEffect,
   useRef,
@@ -57,7 +59,10 @@ import {
 } from '../lib/editorAssist';
 import { CellIcon } from './CellIcon';
 import { LatexPreview, MarkdownPreview } from './Previews';
-import { Scene3d } from './Scene3d';
+// Three.js is heavy and only needed when a notebook contains 3D output.
+const Scene3d = lazy(() =>
+  import('./Scene3d').then((module) => ({ default: module.Scene3d })),
+);
 
 const OUTPUT_PREVIEW_LINES = 24;
 
@@ -1035,7 +1040,12 @@ function CellCardComponent({
                     src={`data:image/png;base64,${display.data}`}
                   />
                 ) : display.mime === SCENE_DISPLAY_MIME ? (
-                  <Scene3d key={`display-${displayIndex}`} data={display.data} />
+                  <Suspense
+                    key={`display-${displayIndex}`}
+                    fallback={<div className="output-scene" aria-label="Loading 3D output" />}
+                  >
+                    <Scene3d data={display.data} />
+                  </Suspense>
                 ) : display.mime === 'text/html' ? (
                   <HtmlDisplay key={`display-${displayIndex}`} html={display.data} />
                 ) : display.mime === 'text/latex' ? (

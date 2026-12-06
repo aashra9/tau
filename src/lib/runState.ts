@@ -1,18 +1,11 @@
 import type { Cell } from '../types';
+import { runtimeFor } from './runtimes';
 
 /** A compact, derived execution state for the cell header and outline. */
 export type RunMark = 'idle' | 'running' | 'ok' | 'error' | 'changed';
 
 export function isRunnableCell(cell: Cell): boolean {
-  return (
-    cell.kind === 'sage' ||
-    cell.kind === 'python' ||
-    cell.kind === 'macaulay2' ||
-    cell.kind === 'polymake' ||
-    cell.kind === 'oscar' ||
-    cell.kind === 'z3' ||
-    cell.kind === 'lean'
-  );
+  return runtimeFor(cell.kind) !== undefined;
 }
 
 /**
@@ -72,36 +65,11 @@ export function staleCellIds(
   cells: readonly Cell[],
   runSources: Readonly<Record<string, string>>,
 ): string[] {
-  type Group = 'code' | 'macaulay2' | 'polymake' | 'oscar' | 'z3' | 'lean';
-  const group = (cell: Cell): Group | null => {
-    switch (cell.kind) {
-      case 'python':
-      case 'sage':
-        return 'code';
-      case 'macaulay2':
-        return 'macaulay2';
-      case 'polymake':
-        return 'polymake';
-      case 'oscar':
-        return 'oscar';
-      case 'z3':
-        return 'z3';
-      case 'lean':
-        return 'lean';
-      default:
-        return null;
-    }
-  };
+  type Group = string;
+  const group = (cell: Cell): Group | null => runtimeFor(cell.kind)?.staleGroup ?? null;
 
   const stale: string[] = [];
-  const changedEarlier: Record<Group, boolean> = {
-    code: false,
-    macaulay2: false,
-    polymake: false,
-    oscar: false,
-    z3: false,
-    lean: false,
-  };
+  const changedEarlier: Record<Group, boolean> = {};
 
   for (const cell of cells) {
     const cellGroup = group(cell);

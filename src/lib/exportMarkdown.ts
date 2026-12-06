@@ -1,26 +1,15 @@
 import type { Cell, CellKind, TauDocument } from '../types';
 import { SCENE_DISPLAY_MIME } from './document';
+import { RUNTIMES } from './runtimes';
 
 const FENCE_LANGUAGE: Partial<Record<CellKind, string>> = {
-  sage: 'python',
-  python: 'python',
-  macaulay2: 'macaulay2',
-  polymake: 'polymake',
-  oscar: 'julia',
-  z3: 'smt2',
-  lean: 'lean',
   latex: 'latex',
+  ...Object.fromEntries(RUNTIMES.map((runtime) => [runtime.kind, runtime.fence])),
 };
 
-const META_LABEL: Partial<Record<CellKind, string>> = {
-  sage: 'SageMath',
-  python: 'Python',
-  macaulay2: 'Macaulay2',
-  polymake: 'Polymake',
-  oscar: 'Oscar',
-  z3: 'Z3',
-  lean: 'Lean 4',
-};
+const META_LABEL: Partial<Record<CellKind, string>> = Object.fromEntries(
+  RUNTIMES.map((runtime) => [runtime.kind, runtime.meta]),
+);
 
 export interface MarkdownExportOptions {
   /** Include the saved output of each cell (default true). */

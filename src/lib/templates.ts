@@ -36,7 +36,23 @@ export const STARTER_TEMPLATES: readonly StarterTemplate[] = [
     title: 'Polytope',
     description: 'Inspect a cube in Polymake.',
     kind: 'polymake',
-    source: 'use application "polytope";\n$c = cube(3);\nprint $c->F_VECTOR;',
+    source: '$c = cube(3);\nprint $c->F_VECTOR;',
+  },
+  {
+    id: 'oscar',
+    title: 'Oscar',
+    description: 'Work with polynomials in Oscar.',
+    kind: 'oscar',
+    source:
+      'using Oscar\nR, (x, y) = polynomial_ring(QQ, ["x", "y"])\nprintln("gcd = ", gcd(x^2 - y, x * y))',
+  },
+  {
+    id: 'smt',
+    title: 'SMT solver',
+    description: 'Solve integer constraints with Z3.',
+    kind: 'z3',
+    source:
+      '(declare-const x Int)\n(assert (> x 3))\n(assert (< x 6))\n(check-sat)\n(get-model)',
   },
   {
     id: 'script',
