@@ -9,7 +9,6 @@ export const STORAGE_KEYS = {
   readingMode: 'tau.reading-mode',
   collapsedCells: 'tau.collapsed-cells',
   defaultCellLayout: 'tau.default-cell-layout',
-  lastCellKind: 'tau.last-cell-kind',
   outputWrap: 'tau.output-wrap',
   recentCommands: 'tau.recent-commands',
   recentDocuments: 'tau.recent-documents.v1',

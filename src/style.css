@@ -1189,17 +1189,21 @@ a:focus-visible {
 .document-title {
   flex: 1;
   min-width: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 2px;
 }
 .document-title input {
   max-width: none;
-  margin-top: 2px;
-  padding: 0 0 1px;
+  margin-top: 0;
+  padding: 1px 0 2px;
   border: 0;
   border-bottom: 1px solid transparent;
   background: transparent;
   color: var(--text-title);
   outline: none;
-  font: 500 18px/1.3 var(--font-display);
+  font: 500 18px/1.35 var(--font-display);
   letter-spacing: 0.1px;
 }
 .document-title input:hover {
@@ -1211,11 +1215,15 @@ a:focus-visible {
 }
 .document-title .eyebrow {
   font-size: 8px;
+  line-height: 1.2;
 }
 .doc-meta {
+  display: flex;
+  align-items: center;
   gap: 10px;
-  margin-top: 2px;
+  margin-top: 0;
   font-size: 8px;
+  line-height: 1.2;
 }
 .doc-meta .saved {
   padding-left: 10px;
@@ -1531,50 +1539,6 @@ a:focus-visible {
 .statusbar {
   flex: 0 0 auto;
   padding: 9px 2px 2px;
-}
-
-/* Add-cell picker */
-.add-cell-modal {
-  width: 520px;
-}
-.cell-picker {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 8px;
-}
-.cell-picker-option {
-  display: flex;
-  align-items: flex-start;
-  gap: 10px;
-  padding: 12px;
-  border: 1px solid var(--border-pill);
-  border-radius: 8px;
-  background: var(--bg-head-nested);
-  color: var(--text-secondary);
-  text-align: left;
-  cursor: pointer;
-}
-.cell-picker-option:hover {
-  border-color: var(--border-hover);
-  background: var(--bg-selected);
-}
-.cell-picker .kind-icon {
-  width: 28px;
-  height: 28px;
-}
-.cell-picker-text {
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-}
-.cell-picker-text b {
-  color: var(--text-strong);
-  font-size: 11px;
-}
-.cell-picker-text small {
-  color: var(--text-muted);
-  font-size: 9px;
-  line-height: 1.4;
 }
 
 @media (max-width: 980px) {
@@ -1948,10 +1912,6 @@ a:focus-visible {
   border-color: var(--accent);
   color: var(--accent-ink);
 }
-.cell-insert.end {
-  height: 24px;
-  opacity: 0.45;
-}
 
 /* Active cell and search flash */
 .cell-card.active {
@@ -2016,13 +1976,6 @@ a:focus-visible {
 }
 
 /* Cell collapse and conversion */
-.collapse-toggle {
-  padding: 2px;
-  color: var(--text-hint);
-}
-.collapse-toggle:hover {
-  color: var(--text-hover-soft);
-}
 .cell-summary {
   max-width: 50%;
   overflow: hidden;
@@ -2376,31 +2329,6 @@ a:focus-visible {
     opacity: 0;
     transform: translateY(6px);
   }
-}
-
-/* Add-cell picker filter */
-.picker-search {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  margin-bottom: 10px;
-  padding: 7px 9px;
-  border: 1px solid var(--border-input);
-  border-radius: var(--radius-sm);
-  background: var(--bg-input);
-  color: var(--text-icon);
-}
-.picker-search input {
-  flex: 1;
-  border: 0;
-  outline: none;
-  background: none;
-  color: var(--text-input);
-  font: 11px var(--font-sans);
-}
-.cell-picker-option.active {
-  border-color: var(--border-hover);
-  background: var(--bg-selected);
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -3133,9 +3061,24 @@ body.is-holding * {
   color: var(--accent-ink);
   box-shadow: inset 0 0 0 1px var(--border-on);
 }
-.cell-insert.end {
-  height: 26px;
-  opacity: 0.35;
+.add-cell-end {
+  align-self: flex-start;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin: 10px 0 22px;
+  padding: 7px 12px;
+  border: 1px dashed var(--border-pill);
+  border-radius: 7px;
+  background: transparent;
+  color: var(--text-hint);
+  font-size: 11px;
+  cursor: pointer;
+}
+.add-cell-end:hover {
+  border-color: var(--border-on);
+  background: var(--bg-selected);
+  color: var(--accent-ink);
 }
 
 /* Floating surfaces: menus, modals, palette, toasts */
@@ -3579,36 +3522,6 @@ body.is-holding * {
   background: var(--kind-accent, var(--accent));
 }
 
-.cell-picker-text b {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-.last-used {
-  padding: 1px 5px;
-  border: 1px solid var(--border-pill);
-  border-radius: 999px;
-  color: var(--text-hint);
-  font: 7.5px var(--font-mono);
-  letter-spacing: 0.4px;
-  text-transform: uppercase;
-}
-
-/* Add-cell keyboard hint */
-.picker-hint {
-  margin: 12px 2px 0;
-  color: var(--text-hint);
-  font: 9px var(--font-mono);
-}
-.picker-hint kbd {
-  border: 1px solid var(--border-muted);
-  border-radius: 3px;
-  padding: 0 3px;
-  background: var(--bg-head);
-  color: var(--text-kbd);
-  font: 9px var(--font-mono);
-}
-
 /* Reading mode hides the onboarding hint; the starter panel stays so a blank
    notebook never looks empty */
 .app[data-reading='on'] .first-run-hint {
@@ -3618,7 +3531,6 @@ body.is-holding * {
 /* Rings inside scrollable or dense lists */
 .command-item:focus-visible,
 .cell-menu button:focus-visible,
-.cell-picker-option:focus-visible,
 .outline-entry:focus-visible,
 .runtime-row:focus-visible,
 .side-actions button:focus-visible,
@@ -3964,12 +3876,12 @@ body.is-holding * {
   .notebook-search,
   .statusbar,
   .cell-insert,
+  .add-cell-end,
   .cell-actions,
   .cell-kind-menu,
   .cell-footer,
   .output-tools,
   .drag-handle,
-  .collapse-toggle,
   .draft-banner,
   .starter-panel,
   .first-run-hint,

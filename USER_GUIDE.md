@@ -164,20 +164,9 @@ The **light/dark** toggle is in the left pane. Your choice is remembered on this
 
 ### Inserting cells
 
-Click **Add cell** in the left pane, then choose a type:
+Click **Add cell** in the left pane (or **+ Add cell** below the last cell) to append a new **Text** cell. To insert at a specific position, hover between two cells (or above the first) and click the **+** divider.
 
-| Option | Purpose |
-| --- | --- |
-| **Text** | Plain notes with no rendering |
-| **Markdown** | Notes, exposition, headings, lists, and math |
-| **LaTeX** | Mathematical prose and display math |
-| **SageMath** | Computation |
-| **Python** | General-purpose computation |
-| **Macaulay2** | Commutative algebra and algebraic geometry |
-| **Polymake** | Polyhedra, polytopes, and combinatorics |
-| **Lean 4** | Formal proofs |
-
-To insert at a specific position, hover between two cells (or above the first) and click the **+** divider, or use **Add cell** and the new cell is appended. The picker has a filter box, supports arrow keys plus `Enter`, and remembers the last type you chose.
+A new cell starts as Text. To change its type, use the kind dropdown in the cell header (it shows the current type with a chevron) and choose Markdown, LaTeX, SageMath, Python, Macaulay2, Polymake, Oscar, Z3, Dafny, Verilog, or Lean 4. The source is kept when you switch types.
 
 ### Saving and opening
 
@@ -437,7 +426,7 @@ Because Tau is launched as a desktop app, it may not inherit your shell's `PATH`
 | `⌥⌘↑` / `⌥⌘↓` | Move the focused cell up or down |
 | `⌥⌘K` / `⌥⌘J` | Focus the previous or next cell |
 | `⇧⌘D` | Duplicate the focused cell |
-| `Esc` | Close a dialog, search, Settings, or the add-cell picker |
+| `Esc` | Close a dialog, search, or Settings |
 
 On non-macOS platforms, use `Ctrl` instead of `⌘` and `Alt` instead of `⌥`.
 

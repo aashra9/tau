@@ -587,16 +587,6 @@ function CellCardComponent({
         onPointerDown={handleToolbarPointerDown}
       >
         <div className="cell-heading">
-          <button
-            type="button"
-            className="collapse-toggle icon-only"
-            aria-expanded={!collapsed}
-            aria-label={collapsed ? 'Expand cell' : 'Collapse cell'}
-            title={collapsed ? 'Expand cell' : 'Collapse cell'}
-            onClick={() => onToggleCollapsed(cell.id)}
-          >
-            {collapsed ? <ChevronRight size={13} /> : <ChevronDown size={13} />}
-          </button>
           <span
             className="drag-handle"
             draggable
@@ -852,6 +842,14 @@ function CellCardComponent({
                   onClick={menuItem(() => onRunAbove(cell.id))}
                 >
                   <Play size={13} /> Run above
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={menuItem(() => onToggleCollapsed(cell.id))}
+                >
+                  {collapsed ? <ChevronRight size={13} /> : <ChevronDown size={13} />}
+                  {collapsed ? 'Expand cell' : 'Collapse cell'}
                 </button>
                 <div className="cell-menu-separator" role="separator" />
                 <button

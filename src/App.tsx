@@ -31,7 +31,6 @@ import {
   Undo2,
   X,
 } from 'lucide-react';
-import { AddCellModal } from './components/AddCellModal';
 import { CellCard } from './components/CellCard';
 import { CellIcon } from './components/CellIcon';
 import { CommandPalette, type CommandAction } from './components/CommandPalette';
@@ -168,8 +167,6 @@ export default function App() {
   });
   const [showSettings, setShowSettings] = useState(false);
   const [settingsTab, setSettingsTab] = useState<SettingsTab>('runtimes');
-  const [showAddCell, setShowAddCell] = useState(false);
-  const [addCellIndex, setAddCellIndex] = useState<number | null>(null);
   const [draggingId, setDraggingId] = useState<string | null>(null);
   const [pendingDraft, setPendingDraft] = useState<Draft | null>(loadDraft);
   const [recentDocs, setRecentDocs] = useState<RecentDocument[]>(loadRecentDocuments);
@@ -1507,27 +1504,21 @@ export default function App() {
     }
   }, []);
 
-  const openAddCell = useCallback((index: number | null) => {
-    setAddCellIndex(index);
-    setShowAddCell(true);
-  }, []);
-
+  /** Insert a new cell (Text by default) at `index`, or at the end. */
   const addCell = useCallback(
-    (kind: CellKind) => {
+    (kind: CellKind = 'text', index: number | null = null) => {
       const cell = createCell(kind);
       if (defaultCellLayout !== 'auto') cell.layout = defaultCellLayout;
-      const target = addCellIndex;
       commitDoc((previous) => {
         const cells = [...previous.cells];
         const position =
-          target === null ? cells.length : Math.min(Math.max(target, 0), cells.length);
+          index === null ? cells.length : Math.min(Math.max(index, 0), cells.length);
         cells.splice(position, 0, cell);
         return { ...previous, cells };
       });
-      setAddCellIndex(null);
       window.requestAnimationFrame(() => editorsRef.current.get(cell.id)?.focus());
     },
-    [addCellIndex, commitDoc, defaultCellLayout],
+    [commitDoc, defaultCellLayout],
   );
 
   const applyTemplate = useCallback(
@@ -1583,7 +1574,6 @@ export default function App() {
 
   const changeCellKind = useCallback(
     (id: string, kind: CellKind) => {
-      savePreference(STORAGE_KEYS.lastCellKind, kind);
       commitDoc((previous) => ({
         ...previous,
         cells: previous.cells.map((cell) =>
@@ -1691,9 +1681,9 @@ export default function App() {
     (id: string, where: 'above' | 'below') => {
       const index = docRef.current.cells.findIndex((cell) => cell.id === id);
       if (index < 0) return;
-      openAddCell(where === 'above' ? index : index + 1);
+      addCell('text', where === 'above' ? index : index + 1);
     },
-    [openAddCell],
+    [addCell],
   );
 
   const setCellLayout = useCallback(
@@ -1896,10 +1886,6 @@ export default function App() {
           setShowSettings(false);
           return;
         }
-        if (showAddCell) {
-          setShowAddCell(false);
-          return;
-        }
         if (showShortcuts) {
           setShowShortcuts(false);
           return;
@@ -2000,7 +1986,6 @@ export default function App() {
     saveDocument,
     saveDocumentAs,
     searchOpen,
-    showAddCell,
     showSettings,
     showShortcuts,
     stepSearch,
@@ -2058,7 +2043,8 @@ export default function App() {
       keywords: 'new insert',
       icon: <Plus size={13} />,
       run: () =>
-        openAddCell(
+        addCell(
+          'text',
           activeCellId
             ? doc.cells.findIndex((cell) => cell.id === activeCellId) + 1
             : null,
@@ -2391,8 +2377,8 @@ export default function App() {
         <button
           type="button"
           className="add-cell-trigger"
-          onClick={() => openAddCell(null)}
-          title="Add a cell"
+          onClick={() => addCell()}
+          title="Add a text cell"
         >
           <Plus size={15} /> {!sidebarCollapsed && 'Add cell'}
         </button>
@@ -2599,6 +2585,7 @@ export default function App() {
             <input
               value={doc.title}
               onChange={(event) => updateTitle(event.target.value)}
+              placeholder="Untitled notebook"
               aria-label="Notebook title"
             />
             <div className="doc-meta">
@@ -2773,7 +2760,7 @@ export default function App() {
                   <button type="button" onClick={() => void openDocument()}>
                     <FileUp size={13} /> Open a .tau file
                   </button>
-                  <button type="button" onClick={() => openAddCell(null)}>
+                  <button type="button" onClick={() => addCell()}>
                     <Plus size={13} /> Add a cell
                   </button>
                   <button type="button" onClick={() => setCommandOpen(true)}>
@@ -2836,7 +2823,7 @@ export default function App() {
                 <div className="cell-insert">
                   <button
                     type="button"
-                    onClick={() => openAddCell(index)}
+                    onClick={() => addCell('text', index)}
                     title="Insert a cell here"
                     aria-label={`Insert a cell before cell ${index + 1}`}
                   >
@@ -2882,16 +2869,14 @@ export default function App() {
                 />
               </div>
             ))}
-            <div className="cell-insert end">
-              <button
-                type="button"
-                onClick={() => openAddCell(doc.cells.length)}
-                title="Add a cell at the end"
-                aria-label="Add a cell at the end"
-              >
-                <Plus size={12} />
-              </button>
-            </div>
+            <button
+              type="button"
+              className="add-cell-end"
+              onClick={() => addCell()}
+              title="Add a cell at the end"
+            >
+              <Plus size={14} /> Add cell
+            </button>
           </div>
 
           <div className="statusbar">
@@ -2987,16 +2972,6 @@ export default function App() {
           defaultCellLayout={defaultCellLayout}
           onDefaultCellLayoutChange={setDefaultCellLayout}
           onClose={() => setShowSettings(false)}
-        />
-      )}
-
-      {showAddCell && (
-        <AddCellModal
-          onPick={(kind) => {
-            addCell(kind);
-            setShowAddCell(false);
-          }}
-          onClose={() => setShowAddCell(false)}
         />
       )}
 
