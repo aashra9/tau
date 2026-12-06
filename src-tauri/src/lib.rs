@@ -18,6 +18,8 @@ const DEFAULT_TIMEOUT_SECS: u64 = 120;
 const MAX_TIMEOUT_SECS: u64 = 3_600;
 /// Cap on captured/streamed output so a runaway print loop cannot exhaust memory.
 const MAX_OUTPUT_BYTES: usize = 2_000_000;
+/// Appended to a stream that exceeded the capture cap, so truncation is visible.
+const OUTPUT_TRUNCATED_MARKER: &[u8] = b"\n[output truncated at 2 MB]\n";
 
 #[derive(Serialize)]
 struct RunResult {
@@ -190,8 +192,13 @@ fn emit_run_output(app: &tauri::AppHandle, run_id: Option<&str>, stream: &str, t
     let _ = app.emit("tau-run-output", payload);
 }
 
-/// Read a pipe line by line, streaming each line and returning the full text
-/// (capped) once the pipe closes.
+/// Read a pipe in fixed-size chunks, streaming complete lines and returning at
+/// most `MAX_OUTPUT_BYTES` once the pipe closes.
+///
+/// The read loop is deliberately chunked rather than line-based: `read_until`
+/// will grow without bound when a child writes a very long line with no
+/// newline. Past the cap we keep draining (so the child never blocks on a full
+/// pipe) but stop capturing and streaming, then append a truncation marker.
 fn drain_pipe<R: Read>(
     pipe: R,
     app: Option<tauri::AppHandle>,
@@ -200,29 +207,60 @@ fn drain_pipe<R: Read>(
     tx: mpsc::Sender<Vec<u8>>,
 ) {
     let mut reader = BufReader::new(pipe);
-    let mut all = Vec::new();
-    let mut line = Vec::new();
+    let capture_limit = MAX_OUTPUT_BYTES.saturating_sub(OUTPUT_TRUNCATED_MARKER.len());
+    let mut all = Vec::with_capacity(64 * 1024);
+    let mut pending = Vec::new();
+    let mut chunk = [0u8; 8192];
+    let mut truncated = false;
+
     loop {
-        line.clear();
-        match reader.read_until(b'\n', &mut line) {
+        match reader.read(&mut chunk) {
             Ok(0) => break,
-            Ok(_) => {
-                all.extend_from_slice(&line);
-                if all.len() <= MAX_OUTPUT_BYTES {
-                    if let Some(app) = &app {
-                        emit_run_output(
-                            app,
-                            run_id.as_deref(),
-                            stream,
-                            &String::from_utf8_lossy(&line),
-                        );
+            Ok(read) => {
+                let data = &chunk[..read];
+                if !truncated {
+                    let room = capture_limit.saturating_sub(all.len());
+                    let take = room.min(data.len());
+                    all.extend_from_slice(&data[..take]);
+                    if take < data.len() {
+                        truncated = true;
+                        pending.clear();
+                        continue;
+                    }
+
+                    // Emit complete lines as they arrive so the UI stays live.
+                    pending.extend_from_slice(data);
+                    while let Some(position) = pending.iter().position(|byte| *byte == b'\n') {
+                        if let Some(app) = &app {
+                            emit_run_output(
+                                app,
+                                run_id.as_deref(),
+                                stream,
+                                &String::from_utf8_lossy(&pending[..=position]),
+                            );
+                        }
+                        pending.drain(..=position);
                     }
                 }
             }
             Err(_) => break,
         }
     }
-    all.truncate(MAX_OUTPUT_BYTES);
+
+    // Flush a trailing line that did not end in a newline.
+    if !truncated && !pending.is_empty() {
+        if let Some(app) = &app {
+            emit_run_output(
+                app,
+                run_id.as_deref(),
+                stream,
+                &String::from_utf8_lossy(&pending),
+            );
+        }
+    }
+    if truncated {
+        all.extend_from_slice(OUTPUT_TRUNCATED_MARKER);
+    }
     let _ = tx.send(all);
 }
 
@@ -367,11 +405,16 @@ struct Kernel {
 }
 
 type KernelHandle = Arc<Mutex<Kernel>>;
-type KernelEntry = (KernelHandle, Arc<Mutex<Child>>);
+/// The handle, its child process, and the reset epoch it was spawned under.
+type KernelEntry = (KernelHandle, Arc<Mutex<Child>>, u64);
 
 static KERNELS: LazyLock<Mutex<HashMap<String, KernelEntry>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 static KERNEL_REQUESTS: AtomicU64 = AtomicU64::new(0);
+/// Incremented by `reset_kernels`. Kernels spawned at or before the epoch are
+/// stopped; kernels spawned after it survive, which prevents a slow reset from
+/// killing the next document's session.
+static KERNEL_EPOCH: AtomicU64 = AtomicU64::new(0);
 
 /// Reads one JSON request per line, executes it in a shared namespace, and
 /// replies with one JSON line. User stdin is redirected to /dev/null so code
@@ -571,9 +614,18 @@ fn spawn_kernel(
     Ok(kernel)
 }
 
-fn drop_kernel(key: &str) {
+/// Remove a kernel only when it is still the one the caller owns. A timeout or
+/// cancel can race with a newer session under the same key, and removing
+/// unconditionally would evict a healthy kernel.
+fn drop_kernel(key: &str, kernel: &KernelHandle) {
     if let Ok(mut kernels) = KERNELS.lock() {
-        kernels.remove(key);
+        let is_same = kernels
+            .get(key)
+            .map(|(existing, _, _)| Arc::ptr_eq(existing, kernel))
+            .unwrap_or(false);
+        if is_same {
+            kernels.remove(key);
+        }
     }
 }
 
@@ -605,12 +657,12 @@ fn run_in_kernel(
         app,
         restricted,
     } = context;
-    let kernel = {
+    let kernel_handle = {
         let mut kernels = KERNELS
             .lock()
             .map_err(|_| "The code session is unavailable".to_string())?;
         match kernels.get(key) {
-            Some((kernel, _)) => kernel.clone(),
+            Some((kernel, _, _)) => kernel.clone(),
             None => {
                 let kernel = Arc::new(Mutex::new(spawn_kernel(language, executable, restricted)?));
                 let child = kernel
@@ -618,12 +670,15 @@ fn run_in_kernel(
                     .map_err(|_| "The code session is unavailable".to_string())?
                     .child
                     .clone();
-                kernels.insert(key.to_string(), (kernel.clone(), child));
+                // Read the epoch while holding the map lock so a concurrent
+                // reset either sees this entry or is ordered before it.
+                let epoch = KERNEL_EPOCH.load(Ordering::SeqCst);
+                kernels.insert(key.to_string(), (kernel.clone(), child, epoch));
                 kernel
             }
         }
     };
-    let mut kernel = kernel
+    let mut kernel = kernel_handle
         .lock()
         .map_err(|_| "The code session is unavailable".to_string())?;
 
@@ -638,7 +693,7 @@ fn run_in_kernel(
     if let Err(error) = writeln!(kernel.stdin, "{request}").and_then(|_| kernel.stdin.flush()) {
         kill_kernel(&kernel);
         drop(kernel);
-        drop_kernel(key);
+        drop_kernel(key, &kernel_handle);
         return Err(format!(
             "The {language} session ended before the cell could run: {error}"
         ));
@@ -701,7 +756,7 @@ fn run_in_kernel(
             // starts from a predictable state.
             kill_kernel(&kernel);
             drop(kernel);
-            drop_kernel(key);
+            drop_kernel(key, &kernel_handle);
             let mut stderr = response.stderr;
             if !stderr.is_empty() && !stderr.ends_with('\n') {
                 stderr.push('\n');
@@ -729,7 +784,7 @@ fn run_in_kernel(
         .map(|log| log.clone())
         .unwrap_or_default();
     drop(kernel);
-    drop_kernel(key);
+    drop_kernel(key, &kernel_handle);
 
     let mut stderr = String::new();
     if was_cancelled {
@@ -752,14 +807,30 @@ fn run_in_kernel(
     Ok(result)
 }
 
-/// Stop every persistent code session (used on document changes and exit).
+/// Stop persistent code sessions that existed before this call.
+///
+/// The new epoch is claimed before the map is drained, so any session spawned
+/// after the reset begins is recorded with a newer epoch and survives. This
+/// closes the race where opening a notebook and immediately running a cell let
+/// the previous reset kill the new kernel.
 #[tauri::command]
 fn reset_kernels() {
+    let epoch = KERNEL_EPOCH.fetch_add(1, Ordering::SeqCst);
     let entries: Vec<KernelEntry> = KERNELS
         .lock()
-        .map(|mut kernels| kernels.drain().map(|(_, entry)| entry).collect())
+        .map(|mut kernels| {
+            let stale: Vec<String> = kernels
+                .iter()
+                .filter(|(_, (_, _, entry_epoch))| *entry_epoch <= epoch)
+                .map(|(key, _)| key.clone())
+                .collect();
+            stale
+                .into_iter()
+                .filter_map(|key| kernels.remove(&key))
+                .collect()
+        })
         .unwrap_or_default();
-    for (_, child) in entries {
+    for (_, child, _) in entries {
         if let Ok(mut child) = child.lock() {
             let _ = child.kill();
             let _ = child.wait();
@@ -813,7 +884,14 @@ fn run_sage(
 ) -> Result<RunResult, String> {
     let bin = resolve_executable(executable, "sage");
     check_executable(&bin)?;
-    let key = format!("{}:sage", session.as_deref().unwrap_or("default"));
+    // Include the executable and sandbox mode so changing either starts a fresh
+    // session instead of silently reusing one launched under the old settings.
+    let key = format!(
+        "{}:sage:{}:{}",
+        session.as_deref().unwrap_or("default"),
+        bin,
+        restricted.unwrap_or(false)
+    );
     run_in_kernel(
         &key,
         "sage",
@@ -845,7 +923,12 @@ fn run_python(
 ) -> Result<RunResult, String> {
     let bin = resolve_executable(executable, "python3");
     check_executable(&bin)?;
-    let key = format!("{}:python", session.as_deref().unwrap_or("default"));
+    let key = format!(
+        "{}:python:{}:{}",
+        session.as_deref().unwrap_or("default"),
+        bin,
+        restricted.unwrap_or(false)
+    );
     run_in_kernel(
         &key,
         "python",
@@ -1112,30 +1195,53 @@ fn read_document(path: String) -> Result<String, String> {
 #[tauri::command]
 fn write_document(path: String, contents: String) -> Result<(), String> {
     let target = PathBuf::from(&path);
-    let parent = target.parent().unwrap_or_else(|| std::path::Path::new("."));
-    let temp = parent.join(format!(
-        ".{}.tau-save",
-        target
-            .file_name()
-            .and_then(|name| name.to_str())
-            .unwrap_or("notebook")
-    ));
-    std::fs::write(&temp, contents).map_err(|error| format!("Could not write {path}: {error}"))?;
-    match std::fs::rename(&temp, &target) {
-        Ok(()) => Ok(()),
-        Err(error) => {
-            // Windows cannot rename over an existing file.
-            let retried = target.exists()
-                && std::fs::remove_file(&target).is_ok()
-                && std::fs::rename(&temp, &target).is_ok();
-            if retried {
-                Ok(())
-            } else {
-                let _ = std::fs::remove_file(&temp);
-                Err(format!("Could not write {path}: {error}"))
-            }
+    let parent = target
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("."));
+
+    // A unique temp file in the destination directory keeps concurrent saves
+    // (autosave plus ⌘S) from clobbering each other's staging file.
+    let mut file = tempfile::Builder::new()
+        .prefix(".tau-save-")
+        .tempfile_in(&parent)
+        .map_err(|error| format!("Could not create a temporary file next to {path}: {error}"))?;
+
+    // Keep the notebook's existing permissions (or the usual 0644 for a new
+    // file); NamedTempFile defaults to 0600, which would make saved notebooks
+    // unexpectedly private.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(&target)
+            .map(|metadata| metadata.permissions().mode() & 0o777)
+            .unwrap_or(0o644);
+        let _ = file
+            .as_file()
+            .set_permissions(std::fs::Permissions::from_mode(mode));
+    }
+
+    file.write_all(contents.as_bytes())
+        .and_then(|_| file.flush())
+        .and_then(|_| file.as_file().sync_all())
+        .map_err(|error| format!("Could not write {path}: {error}"))?;
+
+    // `persist` atomically replaces an existing file on both Unix and Windows.
+    // Do not delete the target first: a failed rename would then destroy the
+    // previous save.
+    file.persist(&target)
+        .map_err(|error| format!("Could not write {path}: {}", error.error))?;
+
+    // Flush the directory entry so the rename survives a power loss.
+    #[cfg(unix)]
+    {
+        if let Ok(directory) = std::fs::File::open(&parent) {
+            let _ = directory.sync_all();
         }
     }
+
+    Ok(())
 }
 
 #[tauri::command]
@@ -1236,7 +1342,7 @@ mod tests {
     #[cfg(unix)]
     fn stop_test_kernel(key: &str) {
         if let Ok(mut kernels) = KERNELS.lock() {
-            if let Some((_, child)) = kernels.remove(key) {
+            if let Some((_, child, _)) = kernels.remove(key) {
                 if let Ok(mut child) = child.lock() {
                     let _ = child.kill();
                     let _ = child.wait();
@@ -1376,6 +1482,35 @@ mod tests {
         assert!(result.timed_out);
         assert!(started.elapsed() < Duration::from_secs(3));
         assert!(result.stderr.contains("timed out"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn caps_runaway_output() {
+        let mut command = Command::new("/bin/sh");
+        command.args(["-c", "yes tau | head -c 3000000"]);
+        let result = run_command(command, Duration::from_secs(10), None, None)
+            .expect("command should run");
+        assert!(result.stdout.len() <= MAX_OUTPUT_BYTES);
+        assert!(result.stdout.ends_with("[output truncated at 2 MB]\n"));
+    }
+
+    #[test]
+    fn writes_documents_without_leaving_temp_files() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let path = dir.path().join("note.tau");
+        let contents = "{\"format\":\"tau\",\"version\":1}".to_string();
+
+        write_document(path.to_string_lossy().into_owned(), contents.clone())
+            .expect("document should write");
+        assert_eq!(std::fs::read_to_string(&path).expect("saved file"), contents);
+
+        let leftovers: Vec<_> = std::fs::read_dir(dir.path())
+            .expect("list temp dir")
+            .filter_map(Result::ok)
+            .filter(|entry| entry.file_name().to_string_lossy().starts_with(".tau-save-"))
+            .collect();
+        assert!(leftovers.is_empty(), "temporary staging files should be renamed or removed");
     }
 
     #[cfg(unix)]

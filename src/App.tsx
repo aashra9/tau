@@ -211,6 +211,9 @@ export default function App() {
   const wasDirtyRef = useRef(false);
   const dirtyRef = useRef(dirty);
   const savedFlashTimer = useRef<number | null>(null);
+  const streamBuffersRef = useRef(new Map<string, string[]>());
+  const streamFlushRef = useRef<number | null>(null);
+  const kernelResetRef = useRef<Promise<unknown>>(Promise.resolve());
 
   useEffect(() => {
     docRef.current = doc;
@@ -231,21 +234,60 @@ export default function App() {
     });
   }, []);
 
-  /** Append streamed output, replacing the initial running placeholder. */
-  const appendStreamOutput = useCallback((id: string, chunk: string) => {
+  /**
+   * Batch streamed output into short animation frames instead of updating the
+   * document once per line. Chunks are collected as arrays so a large chunk
+   * never causes a string copy per event.
+   */
+  const flushStreamOutput = useCallback(() => {
+    streamFlushRef.current = null;
+    const buffers = streamBuffersRef.current;
+    if (buffers.size === 0) return;
+    streamBuffersRef.current = new Map();
     setDoc((previous) => {
-      const next = {
-        ...previous,
-        cells: previous.cells.map((cell) => {
-          if (cell.id !== id) return cell;
-          const current = cell.output === 'Running locally…' ? '' : (cell.output ?? '');
-          return { ...cell, output: `${current}${chunk}`.slice(-2_000_000) };
-        }),
-      };
+      let changed = false;
+      const cells = previous.cells.map((cell) => {
+        const chunks = buffers.get(cell.id);
+        if (!chunks || chunks.length === 0) return cell;
+        changed = true;
+        const current = cell.output === 'Running locally…' ? '' : (cell.output ?? '');
+        return { ...cell, output: `${current}${chunks.join('')}`.slice(-2_000_000) };
+      });
+      if (!changed) return previous;
+      const next = { ...previous, cells };
       docRef.current = next;
       return next;
     });
   }, []);
+
+  const queueStreamOutput = useCallback(
+    (id: string, chunk: string) => {
+      if (!chunk) return;
+      const buffers = streamBuffersRef.current;
+      const existing = buffers.get(id);
+      if (existing) existing.push(chunk);
+      else buffers.set(id, [chunk]);
+      if (streamFlushRef.current === null) {
+        streamFlushRef.current = window.setTimeout(flushStreamOutput, 60);
+      }
+    },
+    [flushStreamOutput],
+  );
+
+  /** Drop buffered output for a cell; the final result is authoritative. */
+  const discardStreamOutput = useCallback((id: string) => {
+    streamBuffersRef.current.delete(id);
+  }, []);
+
+  const resetStreamBuffers = useCallback(() => {
+    streamBuffersRef.current.clear();
+    if (streamFlushRef.current !== null) {
+      window.clearTimeout(streamFlushRef.current);
+      streamFlushRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => resetStreamBuffers, [resetStreamBuffers]);
 
   const syncHistory = useCallback(() => {
     setHistoryStats({
@@ -550,6 +592,7 @@ export default function App() {
         });
         return;
       }
+      const session = sessionRef.current;
       const id = cell.id;
       const runId = uid();
       runIdsRef.current.set(id, runId);
@@ -567,6 +610,10 @@ export default function App() {
       let streaming = true;
       let unlistenStream: (() => void) | undefined;
       try {
+        // Do not send a run until any in-progress kernel reset has finished.
+        await kernelResetRef.current;
+        if (sessionRef.current !== session) return;
+
         let result: RunResult;
         let leanContext: { included: number; truncated: boolean } | null = null;
         if (IN_TAURI) {
@@ -574,21 +621,23 @@ export default function App() {
             unlistenStream = await listen<{ runId: string; stream: string; text: string }>(
               'tau-run-output',
               (event) => {
-                if (!streaming || event.payload.runId !== runId) return;
-                appendStreamOutput(id, event.payload.text);
+                if (!streaming || sessionRef.current !== session) return;
+                if (event.payload.runId !== runId) return;
+                queueStreamOutput(id, event.payload.text);
               },
             );
           } catch {
             // Streaming is best-effort; the final output still arrives.
           }
         }
+        if (sessionRef.current !== session) return;
         if (cell.kind === 'sage') {
           result = await invoke<RunResult>('run_sage', {
             code: cell.source,
             executable: settings.sagePath,
             timeoutSecs: settings.timeoutSecs,
             runId,
-            session: sessionRef.current,
+            session,
             restricted: settings.restrictedNetwork,
           });
         } else if (cell.kind === 'python') {
@@ -597,7 +646,7 @@ export default function App() {
             executable: settings.pythonPath,
             timeoutSecs: settings.timeoutSecs,
             runId,
-            session: sessionRef.current,
+            session,
             restricted: settings.restrictedNetwork,
           });
         } else {
@@ -634,8 +683,13 @@ export default function App() {
           };
         }
 
+        // The notebook changed while this cell was running; drop the result
+        // instead of writing it into a different document.
+        if (sessionRef.current !== session) return;
+
         const elapsedMs = Math.round(performance.now() - startedAt);
         streaming = false;
+        discardStreamOutput(id);
         patchCell(id, {
           output: selectResultOutput(result),
           status: result.cancelled ? undefined : result.success ? 'ok' : 'error',
@@ -660,50 +714,74 @@ export default function App() {
         });
       } catch (error) {
         streaming = false;
-        patchCell(id, {
-          output: String(error),
-          status: 'error',
-          elapsedMs: Math.round(performance.now() - startedAt),
-        });
-        markRunSource(id, cell.source);
-        setNotice({ message: 'Execution failed — check runtime settings', tone: 'error' });
+        if (sessionRef.current === session) {
+          discardStreamOutput(id);
+          patchCell(id, {
+            output: String(error),
+            status: 'error',
+            elapsedMs: Math.round(performance.now() - startedAt),
+          });
+          markRunSource(id, cell.source);
+          setNotice({ message: 'Execution failed — check runtime settings', tone: 'error' });
+        }
       } finally {
         streaming = false;
         unlistenStream?.();
-        runIdsRef.current.delete(id);
-        endBusy(id);
+        if (sessionRef.current === session) {
+          discardStreamOutput(id);
+          runIdsRef.current.delete(id);
+          endBusy(id);
+        }
       }
     },
-    [appendStreamOutput, beginBusy, endBusy, markRunSource, patchCell, settings],
+    [
+      beginBusy,
+      discardStreamOutput,
+      endBusy,
+      markRunSource,
+      patchCell,
+      queueStreamOutput,
+      settings,
+    ],
   );
 
   const cancelCell = useCallback(async (cell: Cell) => {
+    const session = sessionRef.current;
     const runId = runIdsRef.current.get(cell.id);
     if (!runId) return;
     try {
       await invoke('cancel_run', { runId });
-      setNotice({ message: 'Stopping cell…', tone: 'info' });
+      if (sessionRef.current === session) {
+        setNotice({ message: 'Stopping cell…', tone: 'info' });
+      }
     } catch (error) {
-      setNotice({ message: `Could not cancel: ${error}`, tone: 'error' });
+      if (sessionRef.current === session) {
+        setNotice({ message: `Could not cancel: ${error}`, tone: 'error' });
+      }
     }
   }, []);
 
   const runSequence = useCallback(
     async (targets: Cell[], message: string) => {
       if (runningAllRef.current || targets.length === 0) return;
+      const session = sessionRef.current;
       runningAllRef.current = true;
       runAllCancelledRef.current = false;
       setRunningAll(true);
       setNotice({ message, tone: 'info' });
       try {
         for (const target of targets) {
-          if (runAllCancelledRef.current) break;
+          if (runAllCancelledRef.current || sessionRef.current !== session) break;
           const current = docRef.current.cells.find((cell) => cell.id === target.id);
           if (current) await runCell(current);
         }
       } finally {
-        runningAllRef.current = false;
-        setRunningAll(false);
+        // A document switch resets these flags itself; a stale loop must not
+        // clobber a run-all that started in the new notebook.
+        if (sessionRef.current === session) {
+          runningAllRef.current = false;
+          setRunningAll(false);
+        }
       }
     },
     [runCell],
@@ -781,6 +859,7 @@ export default function App() {
         });
         return;
       }
+      const session = sessionRef.current;
       const id = cell.id;
       const runId = uid();
       runIdsRef.current.set(id, runId);
@@ -788,6 +867,8 @@ export default function App() {
       patchCell(id, { status: 'running', output: 'Compiling LaTeX…' });
       setNotice({ message: 'Compiling cell PDF…', tone: 'info' });
       try {
+        await kernelResetRef.current;
+        if (sessionRef.current !== session) return;
         const result = await invoke<RunResult>('compile_latex', {
           source: wrapLatexDocument(cell.source),
           engine: settings.latexPath,
@@ -795,6 +876,7 @@ export default function App() {
           restricted: settings.restrictedNetwork,
           runId,
         });
+        if (sessionRef.current !== session) return;
         patchCell(id, {
           output: selectResultOutput(result),
           status: result.success ? 'ok' : 'error',
@@ -809,14 +891,25 @@ export default function App() {
           tone: result.success ? 'success' : result.cancelled ? 'info' : 'error',
         });
       } catch (error) {
-        patchCell(id, { output: String(error), status: 'error' });
-        setNotice({ message: 'LaTeX compilation failed', tone: 'error' });
+        if (sessionRef.current === session) {
+          patchCell(id, { output: String(error), status: 'error' });
+          setNotice({ message: 'LaTeX compilation failed', tone: 'error' });
+        }
       } finally {
-        runIdsRef.current.delete(id);
-        endBusy(id);
+        if (sessionRef.current === session) {
+          runIdsRef.current.delete(id);
+          endBusy(id);
+        }
       }
     },
-    [beginBusy, endBusy, patchCell, settings.latexPath, settings.timeoutSecs],
+    [
+      beginBusy,
+      endBusy,
+      patchCell,
+      settings.latexPath,
+      settings.restrictedNetwork,
+      settings.timeoutSecs,
+    ],
   );
 
   const compileDocument = useCallback(async () => {
@@ -827,6 +920,7 @@ export default function App() {
       return;
     }
 
+    const session = sessionRef.current;
     const body = latexCells.map((cell) => cell.source).join('\n\n');
     const targetId = latexCells[0].id;
     docBusyRef.current = true;
@@ -835,12 +929,15 @@ export default function App() {
     setNotice({ message: 'Compiling document PDF…', tone: 'info' });
 
     try {
+      await kernelResetRef.current;
+      if (sessionRef.current !== session) return;
       const result = await invoke<RunResult>('compile_latex', {
         source: wrapLatexDocument(body),
         engine: settings.latexPath,
         timeoutSecs: settings.timeoutSecs,
         restricted: settings.restrictedNetwork,
       });
+      if (sessionRef.current !== session) return;
       patchCell(targetId, {
         output: selectResultOutput(result),
         status: result.success ? 'ok' : 'error',
@@ -851,13 +948,23 @@ export default function App() {
         tone: result.success ? 'success' : 'error',
       });
     } catch (error) {
-      patchCell(targetId, { output: String(error), status: 'error' });
-      setNotice({ message: 'LaTeX compilation failed', tone: 'error' });
+      if (sessionRef.current === session) {
+        patchCell(targetId, { output: String(error), status: 'error' });
+        setNotice({ message: 'LaTeX compilation failed', tone: 'error' });
+      }
     } finally {
-      docBusyRef.current = false;
-      setDocBusy(false);
+      if (sessionRef.current === session) {
+        docBusyRef.current = false;
+        setDocBusy(false);
+      }
     }
-  }, [doc.cells, patchCell, settings.latexPath, settings.timeoutSecs]);
+  }, [
+    doc.cells,
+    patchCell,
+    settings.latexPath,
+    settings.restrictedNetwork,
+    settings.timeoutSecs,
+  ]);
 
   const exportTex = useCallback(async () => {
     const body = doc.cells
@@ -982,12 +1089,28 @@ export default function App() {
   }, []);
 
   const resetTransientState = useCallback(() => {
-    setPdfPath('');
-    setCollapsedCells([]);
+    // Fence asynchronous work from the previous document first. Any run that
+    // was in flight captured the old session and will drop its late result.
+    sessionRef.current = uid();
+    resetStreamBuffers();
     runSourcesRef.current = {};
     setRunSources({});
-    sessionRef.current = uid();
-    if (IN_TAURI) void invoke('reset_kernels');
+    busyRef.current.clear();
+    docBusyRef.current = false;
+    runIdsRef.current.clear();
+    runningAllRef.current = false;
+    runAllCancelledRef.current = true;
+    setBusyCells(new Set());
+    setDocBusy(false);
+    setRunningAll(false);
+    if (IN_TAURI) {
+      // New runs await this promise, so a reset cannot kill the next notebook's
+      // freshly spawned session. The Rust epoch guard is the second line of
+      // defence if a run still races the reset.
+      kernelResetRef.current = invoke('reset_kernels').catch(() => {});
+    }
+    setPdfPath('');
+    setCollapsedCells([]);
     clearDraft();
     setPendingDraft(null);
     historyRef.current = { past: [], future: [] };
@@ -1000,7 +1123,7 @@ export default function App() {
     setSearchIndex(0);
     setOutlineFilter('');
     setSavedFlash(false);
-  }, [syncHistory]);
+  }, [resetStreamBuffers, syncHistory]);
 
   const newDocument = useCallback(async () => {
     if (
@@ -1381,12 +1504,36 @@ export default function App() {
       return;
     }
     try {
-      await invoke('reset_kernels');
       sessionRef.current = uid();
+      const reset = invoke('reset_kernels');
+      // Runs await this promise, so none can spawn a kernel mid-restart.
+      kernelResetRef.current = reset.catch(() => {});
+      await reset;
       setNotice({ message: 'Code session restarted', tone: 'info' });
     } catch (error) {
       setNotice({ message: `Could not restart the code session: ${error}`, tone: 'error' });
     }
+  }, []);
+
+  // Stable callbacks keep memoized cells from re-rendering while output streams.
+  const handleRunCell = useCallback((cell: Cell) => void runCell(cell), [runCell]);
+  const handleCancelCell = useCallback((cell: Cell) => void cancelCell(cell), [cancelCell]);
+  const handleCompileCell = useCallback((cell: Cell) => void compileCell(cell), [compileCell]);
+  const handleDropOn = useCallback(
+    (targetId: string, position: 'before' | 'after') => {
+      if (draggingId) moveCellTo(draggingId, targetId, position);
+      setDraggingId(null);
+    },
+    [draggingId, moveCellTo],
+  );
+  const handleDragEnd = useCallback(() => setDraggingId(null), []);
+  const handleCopyText = useCallback(
+    (text: string, message?: string) => void copyText(text, message),
+    [copyText],
+  );
+  const handleFocusCell = useCallback((id: string) => {
+    focusedCellRef.current = id;
+    setActiveCellId(id);
   }, []);
 
   const recheckTools = useCallback(async () => {
@@ -2410,20 +2557,17 @@ export default function App() {
                   canRunFromHere={doc.cells.slice(index).some(isRunnableCell)}
                   canRunAbove={doc.cells.slice(0, index).some(isRunnableCell)}
                   onSourceChange={updateSource}
-                  onRun={(target) => void runCell(target)}
-                  onCancel={(target) => void cancelCell(target)}
-                  onCompile={(target) => void compileCell(target)}
+                  onRun={handleRunCell}
+                  onCancel={handleCancelCell}
+                  onCompile={handleCompileCell}
                   onRunFromHere={runFromHere}
                   onRunAbove={runAbove}
                   onOpenSettings={openSettings}
                   onToggleCollapsed={toggleCellCollapsed}
                   onDelete={deleteCell}
                   onDragStart={setDraggingId}
-                  onDragEnd={() => setDraggingId(null)}
-                  onDropOn={(targetId, position) => {
-                    if (draggingId) moveCellTo(draggingId, targetId, position);
-                    setDraggingId(null);
-                  }}
+                  onDragEnd={handleDragEnd}
+                  onDropOn={handleDropOn}
                   onMoveBy={moveCellBy}
                   onMoveTo={moveCellTo}
                   onInsertAt={insertCellAt}
@@ -2431,11 +2575,8 @@ export default function App() {
                   onDuplicate={duplicateCell}
                   onChangeKind={changeCellKind}
                   onClearOutput={clearCellOutput}
-                  onCopyText={(text, message) => void copyText(text, message)}
-                  onFocusCell={(id) => {
-                    focusedCellRef.current = id;
-                    setActiveCellId(id);
-                  }}
+                  onCopyText={handleCopyText}
+                  onFocusCell={handleFocusCell}
                   registerEditor={registerEditor}
                   registerCard={registerCard}
                 />

@@ -1,4 +1,5 @@
 import {
+  memo,
   useCallback,
   useEffect,
   useRef,
@@ -107,7 +108,7 @@ function formatDuration(ms: number): string {
   return `${minutes}m ${seconds}s`;
 }
 
-export function CellCard({
+function CellCardComponent({
   cell,
   index,
   total,
@@ -1089,3 +1090,9 @@ export function CellCard({
     </section>
   );
 }
+
+/**
+ * Output streams update the document frequently; memoization keeps untouched
+ * cells from re-rendering as long as App passes stable callbacks.
+ */
+export const CellCard = memo(CellCardComponent);
