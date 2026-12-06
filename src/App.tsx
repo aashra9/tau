@@ -36,7 +36,7 @@ import { CellIcon } from './components/CellIcon';
 import { CommandPalette, type CommandAction } from './components/CommandPalette';
 import { ConfirmModal, type ConfirmOptions } from './components/ConfirmModal';
 import { NotebookSearch } from './components/NotebookSearch';
-import { SettingsModal, type SettingsTab } from './components/SettingsModal';
+import { SettingsModal, DEFAULT_SETTINGS_TAB, type SettingsTab } from './components/SettingsModal';
 import { ShortcutCheatSheet } from './components/ShortcutCheatSheet';
 import { ToastStack, type Toast } from './components/ToastStack';
 import { loadPreference, savePreference } from './lib/preferences';
@@ -166,7 +166,7 @@ export default function App() {
     pdflatex: false,
   });
   const [showSettings, setShowSettings] = useState(false);
-  const [settingsTab, setSettingsTab] = useState<SettingsTab>('runtimes');
+  const [settingsTab, setSettingsTab] = useState<SettingsTab>(DEFAULT_SETTINGS_TAB);
   const [draggingId, setDraggingId] = useState<string | null>(null);
   const [pendingDraft, setPendingDraft] = useState<Draft | null>(loadDraft);
   const [recentDocs, setRecentDocs] = useState<RecentDocument[]>(loadRecentDocuments);
@@ -349,7 +349,7 @@ export default function App() {
     setConfirmState(null);
   };
 
-  const openSettings = useCallback((tab: SettingsTab = 'runtimes') => {
+  const openSettings = useCallback((tab: SettingsTab = DEFAULT_SETTINGS_TAB) => {
     setSettingsTab(tab);
     setShowSettings(true);
   }, []);
@@ -1993,17 +1993,13 @@ export default function App() {
   ]);
 
   const runtimes = [
-    ['SageMath', tools.sage],
-    ['Python', tools.python],
-    ['Macaulay2', tools.macaulay2],
-    ['Polymake', tools.polymake],
-    ['Oscar', tools.oscar],
-    ['Z3', tools.z3],
-    ['Lean 4', tools.lean],
-    ['Dafny', tools.dafny],
-    ['Verilog', tools.verilog],
-    ['LaTeX', tools.pdflatex],
-  ] as const;
+    ...RUNTIMES.map((runtime) => ({
+      label: runtime.label,
+      available: tools[runtime.tool],
+      tab: runtime.kind as SettingsTab,
+    })),
+    { label: 'LaTeX', available: tools.pdflatex, tab: 'latex' as SettingsTab },
+  ];
   const sessionRuntimes = useMemo(() => {
     const present = new Map<string, string>();
     for (const cell of doc.cells) {
@@ -2015,7 +2011,7 @@ export default function App() {
   const nextTheme = theme === 'dark' ? 'light' : 'dark';
   const hasLatex = doc.cells.some((cell) => cell.kind === 'latex');
   const runnableCount = doc.cells.filter(isRunnableCell).length;
-  const readyRuntimes = runtimes.filter(([, available]) => available).length;
+  const readyRuntimes = runtimes.filter((runtime) => runtime.available).length;
   const outlineCells = doc.cells
     .map((cell, index) => ({ cell, index }))
     .filter(({ cell }) => {
@@ -2333,7 +2329,7 @@ export default function App() {
       label: 'Runtime settings',
       group: 'Workspace',
       icon: <Settings2 size={13} />,
-      run: () => openSettings('runtimes'),
+      run: () => openSettings(),
     },
     ...doc.cells.map((cell, index) => ({
       id: `cell-${cell.id}`,
@@ -2386,13 +2382,13 @@ export default function App() {
         <section className="side-section">
           {!sidebarCollapsed && <span className="side-label">RUNTIMES</span>}
           <div className="runtime-list" aria-label="Local runtimes">
-            {runtimes.map(([label, available]) => (
+            {runtimes.map(({ label, available, tab }) => (
               <button
                 key={label}
                 type="button"
                 className={`runtime-row ${available ? 'on' : ''}`}
                 title={`${label} ${available ? 'detected' : 'not detected'} · open settings`}
-                onClick={() => openSettings('runtimes')}
+                onClick={() => openSettings(tab)}
               >
                 <i className={available ? 'dot green' : 'dot'} />
                 {!sidebarCollapsed && (
@@ -2495,7 +2491,7 @@ export default function App() {
               {theme === 'dark' ? <Sun size={14} /> : <Moon size={14} />}
               {!sidebarCollapsed && <span>{theme === 'dark' ? 'Light mode' : 'Dark mode'}</span>}
             </button>
-            <button type="button" onClick={() => openSettings('runtimes')} title="Runtime settings">
+            <button type="button" onClick={() => openSettings()} title="Runtime settings">
               <Settings2 size={14} />
               {!sidebarCollapsed && <span>Runtime settings</span>}
             </button>
@@ -2773,12 +2769,12 @@ export default function App() {
                 <div className="starter-runtimes">
                   <span className="eyebrow">RUNTIMES</span>
                   <div className="starter-runtime-list">
-                    {runtimes.map(([label, available]) => (
+                    {runtimes.map(({ label, available, tab }) => (
                       <button
                         key={label}
                         type="button"
                         className={available ? 'on' : ''}
-                        onClick={() => openSettings('runtimes')}
+                        onClick={() => openSettings(tab)}
                         title={
                           available
                             ? `${label} detected`

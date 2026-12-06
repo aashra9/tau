@@ -43,6 +43,8 @@ export interface RuntimeDescriptor {
   settingsPlaceholder: string;
   /** Label in the runtime detection list. */
   toolLabel: string;
+  /** Short explanation shown on the runtime's settings tab. */
+  settingsHint: string;
 }
 
 /** Every executable cell type, in the order shown in the UI. */
@@ -64,6 +66,8 @@ export const RUNTIMES: readonly RuntimeDescriptor[] = [
     settingsLabel: 'SageMath executable',
     settingsPlaceholder: '/opt/homebrew/bin/sage',
     toolLabel: 'SageMath',
+    settingsHint:
+      'Runs SageMath cells in a persistent session. Leave the default to use your PATH, or set the full executable path.',
   },
   {
     kind: 'python',
@@ -83,6 +87,8 @@ export const RUNTIMES: readonly RuntimeDescriptor[] = [
     settingsLabel: 'Python executable',
     settingsPlaceholder: 'python3',
     toolLabel: 'Python',
+    settingsHint:
+      'Runs Python cells in a persistent session. Leave the default to use your PATH, or set the full executable path.',
   },
   {
     kind: 'macaulay2',
@@ -101,6 +107,8 @@ export const RUNTIMES: readonly RuntimeDescriptor[] = [
     settingsLabel: 'Macaulay2 executable',
     settingsPlaceholder: '/opt/homebrew/bin/M2',
     toolLabel: 'Macaulay2',
+    settingsHint:
+      'Runs Macaulay2 cells in a persistent session. Leave the default to use your PATH, or set the full executable path.',
   },
   {
     kind: 'polymake',
@@ -119,6 +127,8 @@ export const RUNTIMES: readonly RuntimeDescriptor[] = [
     settingsLabel: 'Polymake executable',
     settingsPlaceholder: '/opt/homebrew/bin/polymake',
     toolLabel: 'Polymake',
+    settingsHint:
+      'Runs Polymake cells in a persistent session. Leave the default to use your PATH, or set the full executable path.',
   },
   {
     kind: 'oscar',
@@ -138,6 +148,8 @@ export const RUNTIMES: readonly RuntimeDescriptor[] = [
     settingsLabel: 'Julia (Oscar) executable',
     settingsPlaceholder: '/opt/homebrew/bin/julia',
     toolLabel: 'Oscar (Julia)',
+    settingsHint:
+      'Oscar runs on Julia. Point this at the Julia executable with the Oscar package installed.',
   },
   {
     kind: 'z3',
@@ -157,6 +169,8 @@ export const RUNTIMES: readonly RuntimeDescriptor[] = [
     settingsLabel: 'Z3 executable',
     settingsPlaceholder: '/opt/homebrew/bin/z3',
     toolLabel: 'Z3',
+    settingsHint:
+      'Runs Z3 cells in a persistent SMT-LIB2 solver session. Leave the default to use your PATH, or set the full executable path.',
   },
   {
     kind: 'lean',
@@ -175,6 +189,8 @@ export const RUNTIMES: readonly RuntimeDescriptor[] = [
     settingsLabel: 'Lean executable',
     settingsPlaceholder: '/Users/you/.elan/bin/lean',
     toolLabel: 'Lean',
+    settingsHint:
+      'Lean runs through a language server. Set a Lake project below when your proofs import Mathlib.',
   },
   {
     kind: 'dafny',
@@ -193,6 +209,8 @@ export const RUNTIMES: readonly RuntimeDescriptor[] = [
     settingsLabel: 'Dafny executable',
     settingsPlaceholder: '/opt/homebrew/bin/dafny',
     toolLabel: 'Dafny',
+    settingsHint:
+      'Each run verifies the cell as a fresh Dafny program, with earlier successful cells as context.',
   },
   {
     kind: 'verilog',
@@ -211,6 +229,8 @@ export const RUNTIMES: readonly RuntimeDescriptor[] = [
     settingsLabel: 'Icarus Verilog executable',
     settingsPlaceholder: '/opt/homebrew/bin/iverilog',
     toolLabel: 'Verilog (Icarus)',
+    settingsHint:
+      'Compiles with Icarus Verilog and simulates with vvp, which ships in the same directory.',
   },
 ];
 

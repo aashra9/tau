@@ -380,7 +380,7 @@ Output tools: copy, toggle line wrapping, expand/collapse long output, and clear
 
 ## 6. Settings
 
-Open Settings from **Runtime settings** in the left pane.
+Open Settings from **Runtime settings** in the left pane. Each runtime has its own tab (SageMath, Python, Macaulay2, Polymake, Oscar, Z3, Lean, Dafny, Verilog), followed by LaTeX and Advanced. Clicking a runtime row in the left pane opens that runtime's tab.
 
 | Setting | Meaning | Examples |
 | --- | --- | --- |

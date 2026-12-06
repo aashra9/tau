@@ -52,8 +52,8 @@ describe('settings', () => {
     render(
       <SettingsModal
         settings={{ ...DEFAULT_SETTINGS }}
-        tools={{ sage: true, python: true, oscar: false, z3: false, lean: false, dafny: false, verilog: false, mathlib: false, pdflatex: true }}
-        initialTab="runtimes"
+        tools={{ sage: true, python: true, macaulay2: false, polymake: false, oscar: false, z3: false, lean: false, dafny: false, verilog: false, mathlib: false, pdflatex: true }}
+        initialTab="sage"
         onChange={onChange}
         onReset={vi.fn()}
         onRecheck={vi.fn()}
@@ -76,6 +76,8 @@ describe('settings', () => {
         tools={{
           sage: true,
           python: true,
+          macaulay2: false,
+          polymake: false,
           oscar: false,
           z3: false,
           dafny: false,
@@ -86,7 +88,7 @@ describe('settings', () => {
           versions: { python: 'Python 3.14.5', lean: 'Lean 4.20.0' },
           paths: { python: '/usr/bin/python3' },
         }}
-        initialTab="runtimes"
+        initialTab="python"
         onChange={vi.fn()}
         onReset={vi.fn()}
         onRecheck={vi.fn()}
@@ -96,6 +98,7 @@ describe('settings', () => {
       />,
     );
     expect(screen.getByText('Python 3.14.5')).toBeTruthy();
+    fireEvent.click(screen.getByRole('tab', { name: 'Lean 4' }));
     expect(screen.getByText('Lean 4.20.0')).toBeTruthy();
   });
 });

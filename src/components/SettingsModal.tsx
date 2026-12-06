@@ -5,7 +5,19 @@ import type { CellLayout, RuntimeSettings, ToolStatus } from '../types';
 import { RUNTIMES } from '../lib/runtimes';
 import { useModalFocus } from '../lib/modalFocus';
 
-export type SettingsTab = 'runtimes' | 'lean' | 'latex' | 'advanced';
+/** One tab per executable cell kind, plus LaTeX and Advanced. */
+export type SettingsTab =
+  | 'sage'
+  | 'python'
+  | 'macaulay2'
+  | 'polymake'
+  | 'oscar'
+  | 'z3'
+  | 'lean'
+  | 'dafny'
+  | 'verilog'
+  | 'latex'
+  | 'advanced';
 
 interface SettingsModalProps {
   settings: RuntimeSettings;
@@ -22,11 +34,13 @@ interface SettingsModalProps {
 const IN_TAURI = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
 
 const TABS: ReadonlyArray<{ id: SettingsTab; label: string }> = [
-  { id: 'runtimes', label: 'Runtimes' },
-  { id: 'lean', label: 'Lean' },
+  ...RUNTIMES.map((runtime) => ({ id: runtime.kind as SettingsTab, label: runtime.label })),
   { id: 'latex', label: 'LaTeX' },
   { id: 'advanced', label: 'Advanced' },
 ];
+
+/** The tab shown when Settings is opened without a specific runtime. */
+export const DEFAULT_SETTINGS_TAB: SettingsTab = TABS[0]?.id ?? 'advanced';
 
 function ToolState({
   label,
@@ -96,10 +110,25 @@ function PathField({ label, value, placeholder, directory = false, onChange }: P
   );
 }
 
+function RecheckButton({
+  checking,
+  onRecheck,
+}: {
+  checking: boolean;
+  onRecheck: () => void;
+}) {
+  return (
+    <button type="button" className="ghost recheck" onClick={onRecheck} disabled={checking}>
+      <RefreshCw size={13} className={checking ? 'spin' : ''} />
+      {checking ? 'Checking…' : 'Recheck runtimes'}
+    </button>
+  );
+}
+
 export function SettingsModal({
   settings,
   tools,
-  initialTab = 'runtimes',
+  initialTab = DEFAULT_SETTINGS_TAB,
   onChange,
   onReset,
   onRecheck,
@@ -114,6 +143,7 @@ export function SettingsModal({
   useModalFocus(dialogRef, close);
 
   const hasProject = settings.leanProject.trim().length > 0;
+  const runtimeTab = RUNTIMES.find((runtime) => runtime.kind === tab);
 
   const recheck = () => {
     setChecking(true);
@@ -157,79 +187,72 @@ export function SettingsModal({
         </div>
 
         <div className="settings-body" role="tabpanel">
-          {tab === 'runtimes' && (
+          {tab !== 'advanced' && tab !== 'latex' && runtimeTab && (
             <>
-              {RUNTIMES.map((runtime) => (
-                <PathField
-                  key={runtime.kind}
-                  label={runtime.settingsLabel}
-                  value={settings[runtime.executableSetting]}
-                  placeholder={runtime.settingsPlaceholder}
-                  onChange={(value) =>
-                    onChange({
-                      [runtime.executableSetting]: value,
-                    } as Partial<RuntimeSettings>)
-                  }
-                />
-              ))}
-              <PathField
-                label="LaTeX engine"
-                value={settings.latexPath}
-                placeholder="/Library/TeX/texbin/pdflatex"
-                onChange={(latexPath) => onChange({ latexPath })}
-              />
-
-              <div className="runtime-checks">
-                {RUNTIMES.map((runtime) => (
-                  <ToolState
-                    key={runtime.kind}
-                    label={runtime.toolLabel}
-                    available={tools[runtime.tool]}
-                    detail={tools.versions?.[runtime.tool]}
-                    hint={tools.paths?.[runtime.tool]}
+              {runtimeTab.kind === 'lean' ? (
+                <>
+                  <PathField
+                    label={runtimeTab.settingsLabel}
+                    value={settings.leanPath}
+                    placeholder={runtimeTab.settingsPlaceholder}
+                    onChange={(leanPath) => onChange({ leanPath })}
                   />
-                ))}
-                <ToolState
-                  label="LaTeX"
-                  available={tools.pdflatex}
-                  detail={tools.versions?.pdflatex}
-                  hint={tools.paths?.pdflatex}
-                />
-              </div>
-
-              <button type="button" className="ghost recheck" onClick={recheck} disabled={checking}>
-                <RefreshCw size={13} className={checking ? 'spin' : ''} />
-                {checking ? 'Checking…' : 'Recheck runtimes'}
-              </button>
-            </>
-          )}
-
-          {tab === 'lean' && (
-            <>
-              <PathField
-                label="Lean project directory (optional)"
-                value={settings.leanProject}
-                placeholder="/path/to/your/mathlib-project"
-                directory
-                onChange={(leanProject) => onChange({ leanProject })}
-              />
-              <p className="lean-mode">
-                <i className={hasProject ? 'dot green' : 'dot'} />
-                {hasProject
-                  ? tools.mathlib
-                    ? 'Lake project with Mathlib detected'
-                    : 'Lake project configured · Mathlib not detected'
-                  : 'Core Lean mode · no Lake project'}
-              </p>
-              <p className="hint">
-                For Mathlib imports, point this at a Lake project with Mathlib installed. Tau runs
-                `lake env lean` from that directory and checks for `.lake/packages/mathlib`. Leave
-                it blank for core Lean.
-              </p>
-              <div className="runtime-checks">
-                <ToolState label="Lean" available={tools.lean} />
-                <ToolState label="Mathlib project" available={tools.mathlib} />
-              </div>
+                  <div className="runtime-checks">
+                    <ToolState
+                      label="Lean"
+                      available={tools.lean}
+                      detail={tools.versions?.lean}
+                      hint={tools.paths?.lean}
+                    />
+                  </div>
+                  <PathField
+                    label="Lean project directory (optional)"
+                    value={settings.leanProject}
+                    placeholder="/path/to/your/mathlib-project"
+                    directory
+                    onChange={(leanProject) => onChange({ leanProject })}
+                  />
+                  <p className="lean-mode">
+                    <i className={hasProject ? 'dot green' : 'dot'} />
+                    {hasProject
+                      ? tools.mathlib
+                        ? 'Lake project with Mathlib detected'
+                        : 'Lake project configured · Mathlib not detected'
+                      : 'Core Lean mode · no Lake project'}
+                  </p>
+                  <p className="hint">
+                    For Mathlib imports, point this at a Lake project with Mathlib installed. Tau
+                    runs `lake env lean` from that directory and checks for
+                    `.lake/packages/mathlib`. Leave it blank for core Lean.
+                  </p>
+                  <div className="runtime-checks">
+                    <ToolState label="Mathlib project" available={tools.mathlib} />
+                  </div>
+                </>
+              ) : (
+                <>
+                  <PathField
+                    label={runtimeTab.settingsLabel}
+                    value={settings[runtimeTab.executableSetting]}
+                    placeholder={runtimeTab.settingsPlaceholder}
+                    onChange={(value) =>
+                      onChange({
+                        [runtimeTab.executableSetting]: value,
+                      } as Partial<RuntimeSettings>)
+                    }
+                  />
+                  <div className="runtime-checks">
+                    <ToolState
+                      label={runtimeTab.toolLabel}
+                      available={tools[runtimeTab.tool]}
+                      detail={tools.versions?.[runtimeTab.tool]}
+                      hint={tools.paths?.[runtimeTab.tool]}
+                    />
+                  </div>
+                  <p className="hint">{runtimeTab.settingsHint}</p>
+                </>
+              )}
+              <RecheckButton checking={checking} onRecheck={recheck} />
             </>
           )}
 
@@ -242,12 +265,18 @@ export function SettingsModal({
                 onChange={(latexPath) => onChange({ latexPath })}
               />
               <div className="runtime-checks">
-                <ToolState label="LaTeX" available={tools.pdflatex} />
+                <ToolState
+                  label="LaTeX"
+                  available={tools.pdflatex}
+                  detail={tools.versions?.pdflatex}
+                  hint={tools.paths?.pdflatex}
+                />
               </div>
               <p className="hint">
                 LaTeX cells compile with this engine. Use **Compile** on a single cell or **Compile
                 PDF** in the top bar to combine every LaTeX cell.
               </p>
+              <RecheckButton checking={checking} onRecheck={recheck} />
             </>
           )}
 
@@ -266,8 +295,8 @@ export function SettingsModal({
                 />
               </label>
               <p className="hint">
-                Every SageMath, Python, Macaulay2, Polymake, Oscar, Z3, Lean, and LaTeX
-                subprocess is stopped after this many seconds. Individual cells can also be
+                Every SageMath, Python, Macaulay2, Polymake, Oscar, Z3, Dafny, Verilog, Lean, and
+                LaTeX subprocess is stopped after this many seconds. Individual cells can also be
                 cancelled while they run.
               </p>
 

@@ -48,6 +48,7 @@ import { loadPreference, savePreference } from '../lib/preferences';
 import { STORAGE_KEYS } from '../lib/storageKeys';
 import { cellToMarkdown } from '../lib/exportMarkdown';
 import { isRunnableCell, runMarkLabel, type RunMark } from '../lib/runState';
+import { runtimeFor } from '../lib/runtimes';
 import {
   continueMarkdownList,
   handleBackspacePair,
@@ -59,6 +60,7 @@ import {
 } from '../lib/editorAssist';
 import { CellIcon } from './CellIcon';
 import { LatexPreview, MarkdownPreview } from './Previews';
+import type { SettingsTab } from './SettingsModal';
 // Three.js is heavy and only needed when a notebook contains 3D output.
 const Scene3d = lazy(() =>
   import('./Scene3d').then((module) => ({ default: module.Scene3d })),
@@ -87,7 +89,7 @@ interface CellCardProps {
   onCompile: (cell: Cell) => void;
   onRunFromHere: (id: string) => void;
   onRunAbove: (id: string) => void;
-  onOpenSettings: (tab: 'runtimes' | 'lean' | 'latex') => void;
+  onOpenSettings: (tab: SettingsTab) => void;
   onToggleCollapsed: (id: string) => void;
   onDelete: (id: string) => void;
   onDragStart: (id: string) => void;
@@ -227,8 +229,12 @@ function CellCardComponent({
         ? 'Write Markdown here…'
         : 'Write your mathematics here…';
   const statusDot = cell.status === 'ok' ? 'green' : cell.status === 'error' ? 'red' : '';
-  const settingsTarget: 'runtimes' | 'lean' | 'latex' =
-    cell.kind === 'lean' ? 'lean' : cell.kind === 'latex' ? 'latex' : 'runtimes';
+  const settingsTarget: SettingsTab =
+    cell.kind === 'lean' || cell.kind === 'latex'
+      ? cell.kind
+      : runtimeFor(cell.kind)
+        ? (cell.kind as SettingsTab)
+        : 'advanced';
   const configurationError =
     cell.status === 'error' &&
     /not found|no such file|command not found|executable|mathlib|olean|enoent|spawn|path/i.test(
