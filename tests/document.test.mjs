@@ -100,6 +100,7 @@ test('rich displays survive a save and load round-trip', () => {
         { mime: 'image/png', data: 'aGVsbG8=' },
         { mime: 'text/latex', data: '\\frac{1}{3} x^{3}' },
         { mime: 'text/html', data: '<html>scene</html>' },
+        { mime: 'application/vnd.tau.scene3d+json', data: '{"bounds":[]}' },
       ],
     },
   ];
@@ -109,6 +110,7 @@ test('rich displays survive a save and load round-trip', () => {
     { mime: 'image/png', data: 'aGVsbG8=' },
     { mime: 'text/latex', data: '\\frac{1}{3} x^{3}' },
     { mime: 'text/html', data: '<html>scene</html>' },
+    { mime: 'application/vnd.tau.scene3d+json', data: '{"bounds":[]}' },
   ]);
 
   // Unknown MIME types and malformed entries are dropped on load.
@@ -118,7 +120,7 @@ test('rich displays survive a save and load round-trip', () => {
     { mime: 'text/latex', data: 42 },
   );
   const filtered = parseDocument(JSON.stringify(saved));
-  assert.equal(filtered.cells[0].displays?.length, 3);
+  assert.equal(filtered.cells[0].displays?.length, 4);
 });
 
 test('Macaulay2 and Polymake cells survive a save and load round-trip', () => {

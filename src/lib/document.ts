@@ -67,7 +67,14 @@ export const MAX_CELL_OUTPUT_CHARS = 2_000_000;
 export const MAX_DOCUMENT_TITLE_CHARS = 500;
 /** Saved rich displays per cell are bounded like text output. */
 export const MAX_CELL_DISPLAYS = 32;
-const DISPLAY_MIMES: ReadonlySet<string> = new Set(['image/png', 'text/latex', 'text/html']);
+/** MIME type for a Sage three.js scene sent as data instead of an HTML page. */
+export const SCENE_DISPLAY_MIME = 'application/vnd.tau.scene3d+json';
+const DISPLAY_MIMES: ReadonlySet<string> = new Set([
+  'image/png',
+  'text/latex',
+  'text/html',
+  SCENE_DISPLAY_MIME,
+]);
 
 let idCounter = 0;
 

@@ -3,7 +3,8 @@ import { fireEvent, render, screen } from '@testing-library/react';
 import { CommandPalette } from '../../src/components/CommandPalette';
 import { SettingsModal } from '../../src/components/SettingsModal';
 import { CellCard } from '../../src/components/CellCard';
-import { DEFAULT_SETTINGS } from '../../src/lib/document';
+import { parseScene3d } from '../../src/components/Scene3d';
+import { DEFAULT_SETTINGS, SCENE_DISPLAY_MIME } from '../../src/lib/document';
 import type { Cell } from '../../src/types';
 
 describe('command palette', () => {
@@ -167,5 +168,49 @@ describe('cell displays', () => {
     expect(frame.tagName).toBe('IFRAME');
     expect(frame.getAttribute('sandbox')).toBe('allow-scripts');
     expect(frame.src.startsWith('blob:')).toBe(true);
+  });
+
+  it('renders 3D scene displays natively', () => {
+    renderCell({
+      id: 'scene',
+      kind: 'sage',
+      source: 'P = polytopes.cube()\nP.show()',
+      output: '',
+      displays: [
+        {
+          mime: SCENE_DISPLAY_MIME,
+          data: JSON.stringify({
+            bounds: [
+              { x: -1, y: -1, z: -1 },
+              { x: 1, y: 1, z: 1 },
+            ],
+            surfaces: [],
+          }),
+        },
+      ],
+    });
+    expect(document.querySelector('.output-scene')).toBeTruthy();
+    // jsdom has no WebGL; the viewer falls back to an explanatory message.
+    expect(screen.getByText(/needs WebGL/)).toBeTruthy();
+  });
+});
+
+describe('3D scene data', () => {
+  it('accepts a valid scene payload', () => {
+    const scene = parseScene3d(
+      JSON.stringify({
+        bounds: [
+          { x: -1, y: -1, z: -1 },
+          { x: 1, y: 1, z: 1 },
+        ],
+      }),
+    );
+    expect(scene?.bounds[1].x).toBe(1);
+  });
+
+  it('rejects malformed payloads', () => {
+    expect(parseScene3d('not json')).toBeNull();
+    expect(parseScene3d('{"bounds":[]}')).toBeNull();
+    expect(parseScene3d('{"bounds":[{"x":0,"y":0,"z":0},{"x":1,"y":1,"z":1}]}')).not.toBeNull();
   });
 });

@@ -39,7 +39,7 @@ import {
   WrapText,
 } from 'lucide-react';
 import type { Cell, CellKind, CellLayout } from '../types';
-import { CELL_KINDS, CELL_LABELS, cellEditorLabel } from '../lib/document';
+import { CELL_KINDS, CELL_LABELS, SCENE_DISPLAY_MIME, cellEditorLabel } from '../lib/document';
 import { parseAnsi } from '../lib/ansi';
 import { diagnosticOffset, parseLeanDiagnostics } from '../lib/lean';
 import { loadPreference, savePreference } from '../lib/preferences';
@@ -57,6 +57,7 @@ import {
 } from '../lib/editorAssist';
 import { CellIcon } from './CellIcon';
 import { LatexPreview, MarkdownPreview } from './Previews';
+import { Scene3d } from './Scene3d';
 
 const OUTPUT_PREVIEW_LINES = 24;
 
@@ -1033,6 +1034,8 @@ function CellCardComponent({
                     alt="Cell output"
                     src={`data:image/png;base64,${display.data}`}
                   />
+                ) : display.mime === SCENE_DISPLAY_MIME ? (
+                  <Scene3d key={`display-${displayIndex}`} data={display.data} />
                 ) : display.mime === 'text/html' ? (
                   <HtmlDisplay key={`display-${displayIndex}`} html={display.data} />
                 ) : display.mime === 'text/latex' ? (

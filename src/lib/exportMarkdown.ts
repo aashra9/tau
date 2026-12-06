@@ -1,4 +1,5 @@
 import type { Cell, CellKind, TauDocument } from '../types';
+import { SCENE_DISPLAY_MIME } from './document';
 
 const FENCE_LANGUAGE: Partial<Record<CellKind, string>> = {
   sage: 'python',
@@ -57,7 +58,7 @@ export function cellToMarkdown(cell: Cell, options: MarkdownExportOptions = {}):
         parts.push(`$$${display.data}$$`);
       } else if (display.mime === 'image/png') {
         parts.push(`![output](data:image/png;base64,${display.data})`);
-      } else if (display.mime === 'text/html') {
+      } else if (display.mime === 'text/html' || display.mime === SCENE_DISPLAY_MIME) {
         parts.push('*[Interactive 3D output is only available in Tau.]*');
       }
     }

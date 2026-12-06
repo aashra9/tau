@@ -29,6 +29,7 @@ test('rich displays are exported with the output', () => {
       { mime: 'image/png', data: 'aGVsbG8=' },
       { mime: 'text/latex', data: '\\frac{1}{3} x^{3}' },
       { mime: 'text/html', data: '<html>scene</html>' },
+      { mime: 'application/vnd.tau.scene3d+json', data: '{"bounds":[]}' },
     ],
   };
   assert.equal(
@@ -37,6 +38,7 @@ test('rich displays are exported with the output', () => {
       '```python\nshow(plot(sin(x)))\n```',
       '![output](data:image/png;base64,aGVsbG8=)',
       '$$\\frac{1}{3} x^{3}$$',
+      '*[Interactive 3D output is only available in Tau.]*',
       '*[Interactive 3D output is only available in Tau.]*',
     ].join('\n\n'),
   );

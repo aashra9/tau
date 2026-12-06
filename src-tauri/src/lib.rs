@@ -517,44 +517,63 @@ const SAGE_PREAMBLE: &str = r#"
 exec('from sage.all import *', _namespace)
 from sage.repl.preparse import preparse as _preparse
 
-_tau_threejs_source = None
-
-def _tau_threejs_source_code():
-    global _tau_threejs_source
-    if _tau_threejs_source is not None:
-        return _tau_threejs_source
-    import glob
-    from sage.env import SAGE_SHARE, SAGE_LOCAL
-    _tau_threejs_source = ''
-    for _root in (SAGE_SHARE, os.path.join(SAGE_LOCAL, 'share')):
-        _matches = glob.glob(os.path.join(_root, 'threejs-sage', '*', 'three.min.js'))
-        for _name in sorted(_matches, reverse=True):
-            try:
-                with open(_name, 'r', encoding='utf-8') as _file:
-                    _tau_threejs_source = _file.read().replace('</script', '<\\/script')
-            except OSError:
-                continue
-            if _tau_threejs_source:
-                return _tau_threejs_source
-    return _tau_threejs_source
-
-def _tau_threejs_html(_obj):
-    import re
+def _tau_threejs_scene(_obj, **_options):
+    # The Sage three.js template is a full HTML page whose inline scripts
+    # cannot run inside Tau (the app's CSP forbids inline script). Send the
+    # scene description as data instead and let Tau's own viewer draw it.
+    import json
     try:
-        _html = _obj._rich_repr_threejs(online=True).html.get_str()
+        _opts = _obj._process_viewing_options(dict(_options))
+        _reprs = {'point': [], 'line': [], 'text': [], 'surface': []}
+        for _kind, _desc in _obj.threejs_repr(_obj.default_render_params()):
+            _reprs.setdefault(_kind, []).append(_desc)
     except Exception:
         return None
-    _source = _tau_threejs_source_code()
-    if not _source:
+    # Animated scenes need frame playback, which the native viewer does not
+    # implement yet; fall back to a static image.
+    if any(_desc.get('keyframe') is not None for _descs in _reprs.values() for _desc in _descs):
         return None
-    _inlined = re.sub(
-        r'<script[^>]*src=["\'][^"\']*three(?:\.min)?\.js["\'][^>]*>\s*</script>',
-        lambda _match: '<script>' + _source + '</script>',
-        _html,
-    )
-    if _inlined == _html:
+    _bounds = _obj.bounding_box()
+    from sage.plot.colors import Color
+    _style = _opts.get('axes_labels_style')
+    if isinstance(_style, dict):
+        _style = [_style, _style, _style]
+    elif not (isinstance(_style, list) and len(_style) == 3):
+        _style = None
+    _ar = _opts.get('aspect_ratio', [1, 1, 1])
+    if not isinstance(_ar, (list, tuple)) or len(_ar) != 3:
+        _ar = [1, 1, 1]
+    _auto = _opts.get('auto_scaling', [False, False, False])
+    if not isinstance(_auto, (list, tuple)) or len(_auto) != 3:
+        _auto = [False, False, False]
+    _scene = {
+        'options': {
+            'aspectRatio': [float(_i) for _i in _ar],
+            'autoScaling': [bool(_i) for _i in _auto],
+            'axes': bool(_opts.get('axes', False)),
+            'axesLabels': _opts.get('axes_labels', ['x', 'y', 'z']),
+            'axesLabelsStyle': _style,
+            'decimals': int(_opts.get('decimals', 2)),
+            'frame': bool(_opts.get('frame', True)),
+            'projection': _opts.get('projection', 'perspective'),
+            'theme': _opts.get('theme', 'light'),
+            'viewpoint': _opts.get('viewpoint', False),
+        },
+        'bounds': [
+            {'x': float(_bounds[0][0]), 'y': float(_bounds[0][1]), 'z': float(_bounds[0][2])},
+            {'x': float(_bounds[1][0]), 'y': float(_bounds[1][1]), 'z': float(_bounds[1][2])},
+        ],
+        'lights': [{'x': -5, 'y': 3, 'z': 0, 'color': Color(.5, .5, .5).html_color(), 'parent': 'camera'}],
+        'ambient': {'color': Color(.5, .5, .5).html_color()},
+        'texts': _reprs.get('text', []),
+        'points': _reprs.get('point', []),
+        'lines': _reprs.get('line', []),
+        'surfaces': _reprs.get('surface', []),
+    }
+    try:
+        return json.dumps(_scene)
+    except Exception:
         return None
-    return _inlined
 
 def _tau_render(_obj, **_options):
     import base64, tempfile
@@ -565,9 +584,9 @@ def _tau_render(_obj, **_options):
         _results = [_tau_render(_item, **_options) for _item in _obj]
         return bool(_results) and all(_results)
     if isinstance(_obj, Graphics3d) and _options.get('viewer', 'threejs') == 'threejs':
-        _html = _tau_threejs_html(_obj)
-        if _html:
-            _tau_display('text/html', _html)
+        _scene = _tau_threejs_scene(_obj, **_options)
+        if _scene:
+            _tau_display('application/vnd.tau.scene3d+json', _scene)
             return True
     if isinstance(_obj, (Graphics, Graphics3d)):
         _fd, _name = tempfile.mkstemp(suffix='.png')
@@ -2020,14 +2039,23 @@ mod tests {
                 .any(|display| display.mime == "image/png" && !display.data.is_empty()),
             "missing 2D plot image"
         );
+        let scene = result
+            .displays
+            .iter()
+            .find(|display| display.mime == "application/vnd.tau.scene3d+json")
+            .expect("missing interactive 3D scene");
+        let scene: serde_json::Value =
+            serde_json::from_str(&scene.data).expect("3D scene should be JSON");
         assert!(
-            result
-                .displays
-                .iter()
-                .any(|display| display.mime == "text/html"
-                    && display.data.contains("THREE")
-                    && !display.data.contains("cdn.jsdelivr.net")),
-            "missing self-contained interactive 3D scene"
+            scene["surfaces"]
+                .as_array()
+                .map(|surfaces| !surfaces.is_empty())
+                .unwrap_or(false),
+            "3D scene should contain surfaces: {scene}"
+        );
+        assert!(
+            !scene.to_string().contains("<script"),
+            "3D scene should contain data only"
         );
         assert!(
             result
