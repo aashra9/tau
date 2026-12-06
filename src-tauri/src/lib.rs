@@ -427,6 +427,10 @@ static KERNEL_REQUESTS: AtomicU64 = AtomicU64::new(0);
 /// stopped; kernels spawned after it survive, which prevents a slow reset from
 /// killing the next document's session.
 static KERNEL_EPOCH: AtomicU64 = AtomicU64::new(0);
+/// PDFs copied out of the LaTeX build directory, so they can be removed when a
+/// newer export replaces them and when the app exits.
+static PDF_EXPORTS: LazyLock<Mutex<Vec<PathBuf>>> =
+    LazyLock::new(|| Mutex::new(Vec::new()));
 
 /// Reads one JSON request per line, executes it in a shared namespace, and
 /// replies with one JSON line. User stdin is redirected to /dev/null so code
@@ -1044,6 +1048,27 @@ fn run_lean(
     Ok(result)
 }
 
+/// Remember a freshly exported PDF, removing any previous export first. Only
+/// the newest PDF is referenced by the UI, so older copies are dead weight.
+fn track_pdf_export(dest: PathBuf) {
+    if let Ok(mut exports) = PDF_EXPORTS.lock() {
+        for old in exports.drain(..) {
+            let _ = std::fs::remove_file(&old);
+        }
+        exports.push(dest);
+    }
+}
+
+/// Remove every PDF this process exported (used on exit).
+#[tauri::command]
+fn clear_pdf_exports() {
+    if let Ok(mut exports) = PDF_EXPORTS.lock() {
+        for path in exports.drain(..) {
+            let _ = std::fs::remove_file(&path);
+        }
+    }
+}
+
 #[tauri::command]
 fn compile_latex(
     source: String,
@@ -1090,6 +1115,8 @@ fn compile_latex(
                 std::env::temp_dir().join(format!("tau-export-{}-{stamp}.pdf", std::process::id()));
             std::fs::copy(&pdf, &dest)
                 .map_err(|error| format!("Could not save the PDF: {error}"))?;
+            // Drop the previous export so PDFs do not pile up in the temp dir.
+            track_pdf_export(dest.clone());
             run.stdout
                 .push_str(&format!("\nPDF created at: {}", dest.display()));
             run.pdf_path = Some(dest.to_string_lossy().into_owned());
@@ -1373,6 +1400,7 @@ pub fn run() {
             check_tools,
             read_document,
             write_document,
+            clear_pdf_exports,
             open_path
         ])
         .build(tauri::generate_context!())
@@ -1381,6 +1409,7 @@ pub fn run() {
     app.run(|_, event| {
         if let tauri::RunEvent::Exit = event {
             reset_kernels();
+            clear_pdf_exports();
         }
     });
 }
@@ -1675,6 +1704,23 @@ mod tests {
         write_document(path_string, "third".to_string(), Some(true), Some(current))
             .expect("matching stamp should write");
         assert_eq!(std::fs::read_to_string(&path).expect("disk"), "third");
+    }
+
+    #[test]
+    fn newer_pdf_exports_replace_older_files() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let first = dir.path().join("first.pdf");
+        let second = dir.path().join("second.pdf");
+        std::fs::write(&first, b"one").expect("first pdf");
+        std::fs::write(&second, b"two").expect("second pdf");
+
+        track_pdf_export(first.clone());
+        track_pdf_export(second.clone());
+        assert!(!first.exists(), "the previous export should be removed");
+        assert!(second.exists(), "the newest export should be kept");
+
+        clear_pdf_exports();
+        assert!(!second.exists(), "exit cleanup should remove exports");
     }
 
     #[cfg(unix)]
