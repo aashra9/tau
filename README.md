@@ -101,7 +101,7 @@ Python cells use the default executable `python3`. If your Python installation i
 
 ## Macaulay2
 
-Macaulay2 cells use the default executable `M2`. If it is not on the app's PATH, set the full executable path in Settings (for example `/opt/homebrew/bin/M2`). Each run is one-shot: Tau writes the cell to a temporary `.m2` script and runs `M2 --script <file>`. Earlier Macaulay2 cells that ran successfully and are unchanged are prepended as context, so rings and ideals carry forward; the chain stops at a failed or edited cell.
+Macaulay2 cells use the default executable `M2`. If it is not on the app's PATH, set the full executable path in Settings (for example `/opt/homebrew/bin/M2`). Tau keeps a persistent Macaulay2 session, so rings, ideals, and variables carry over between cells and runs. Cells use script semantics: use `print` or `<< value << endl` to show values. Use **Restart code session** to clear the session.
 
 ## Polymake
 
@@ -154,7 +154,7 @@ When opening a file, Tau repairs recoverable issues (missing titles/ids, unknown
 - This is an initial prototype, not a production-safe code sandbox. SageMath, Python, Macaulay2, Polymake, Oscar, Z3, and Lean cells execute with the current user's OS permissions. Only run code you trust.
 - LaTeX export compiles only LaTeX cells; Markdown and code cells are not yet incorporated into the PDF.
 - The live preview supports a deliberately small LaTeX/Markdown subset. It is not a full renderer.
-- SageMath, Python, Polymake, Oscar, Z3, and Lean 4 keep persistent sessions per notebook (Lean keeps its language server and imports loaded); Macaulay2 cells reuse earlier successful cells as context. Sessions are cleared when you open or create a notebook, after a timeout or cancel, and via **Restart code session** in the palette.
+- Every executable runtime keeps a persistent session per notebook: SageMath, Python, Macaulay2, Polymake, Oscar, and Z3 through their own interpreters, and Lean 4 through its language server (which keeps imports loaded). Sessions are cleared when you open or create a notebook, after a timeout or cancel, and via **Restart code session** in the palette.
 
 ## Runtime strategy
 

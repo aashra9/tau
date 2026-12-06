@@ -265,7 +265,7 @@ I = ideal(x^2 - y, y^3)
 << "Ideal: " << I << endl
 ```
 
-Click **Run** or press `⇧↵` (or `⌘↵`). Tau writes the source to a temporary `.m2` script and runs `M2 --script <file>`. Each run is one-shot, but earlier Macaulay2 cells that ran successfully and are unchanged are prepended as context, so rings and ideals carry forward. The chain stops at the first failed or edited cell.
+Click **Run** or press `⇧↵` (or `⌘↵`). Tau keeps a persistent Macaulay2 session, so rings, ideals, and variables carry over between cells and runs. Cells use script semantics: use `print` or `<< value << endl` to show values. Use **Restart code session** to clear the session.
 
 ### Polymake cells
 
@@ -351,7 +351,7 @@ lake build
 
 Each executable cell has its own output card showing stdout and stderr, the run state, and a copy button. Output is streamed while the cell runs, and the elapsed timer updates live. Outputs are stored with the document when you save; restored outputs are marked **previous session** until the cell runs again. If a run times out, the output explains that the process was stopped.
 
-Output tools: copy, toggle line wrapping, expand/collapse long output, and clear. In the header, **Changed** means the cell was edited since its last run, and **Stale** means an earlier cell in the same session changed after this one ran. **Restart session** in the status bar clears Python, SageMath, Polymake, Oscar, Z3, and Lean memory.
+Output tools: copy, toggle line wrapping, expand/collapse long output, and clear. In the header, **Changed** means the cell was edited since its last run, and **Stale** means an earlier cell in the same session changed after this one ran. **Restart session** in the status bar clears Python, SageMath, Macaulay2, Polymake, Oscar, Z3, and Lean memory.
 
 ---
 
@@ -576,6 +576,6 @@ Tau executes SageMath, Python, Macaulay2, Polymake, Oscar, Z3, and Lean with you
 
 - LaTeX export only includes LaTeX cells.
 - The Markdown/LaTeX preview is a small subset, not a full renderer.
-- SageMath, Python, Polymake, Oscar, Z3, and Lean 4 keep persistent sessions per notebook; Macaulay2 reuses earlier successful cells as context. Sessions reset on new/open, timeout, cancel, or **Restart code session**.
+- Every executable runtime keeps a persistent session per notebook: SageMath, Python, Macaulay2, Polymake, Oscar, and Z3 through their own interpreters, and Lean 4 through its language server. Sessions reset on new/open, timeout, cancel, or **Restart code session**.
 - Restricted mode limits network access only; it is not a filesystem sandbox.
 - Settings are per-device, not stored in the document.

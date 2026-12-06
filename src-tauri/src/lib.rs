@@ -447,8 +447,8 @@ struct LeanState {
     opened: bool,
 }
 
-/// A long-lived code session (Python, Sage, Julia, or Z3) so definitions
-/// survive from cell to cell.
+/// A long-lived code session (an interpreter or language server) so
+/// definitions survive from cell to cell.
 struct Kernel {
     child: Arc<Mutex<Child>>,
     stdin: ChildStdin,
@@ -1838,66 +1838,41 @@ fn run_lean(
     Ok(result)
 }
 
-/// Write `code` to a temporary script and run `bin` with `args` followed by the
-/// script path. One-shot runtimes (Macaulay2 and Polymake) have no kernel
-/// driver, and each invocation starts from a fresh process.
-#[allow(clippy::too_many_arguments)]
-fn run_source_file(
-    code: &str,
-    suffix: &str,
-    label: &str,
-    bin: &str,
-    args: &[&str],
-    timeout_secs: Option<u64>,
-    run_id: Option<&str>,
-    app: Option<&tauri::AppHandle>,
-    restricted: Option<bool>,
-) -> Result<RunResult, String> {
-    // Run inside a writable directory: a packaged app starts with `/` as its
-    // working directory, and these runtimes write object and temporary files
-    // relative to the current directory.
-    let dir = tempfile::Builder::new()
-        .prefix("tau-script-")
-        .tempdir()
-        .map_err(|error| format!("Could not create a temporary {label} directory: {error}"))?;
-    let path = dir.path().join(format!("script{suffix}"));
-    std::fs::write(&path, code)
-        .map_err(|error| format!("Could not write the temporary {label} file: {error}"))?;
-
-    // The temporary directory stays alive until the command has finished.
-    let mut command = command(bin);
-    command.current_dir(dir.path()).args(args).arg(&path);
-    apply_sandbox(&mut command, restricted);
-    run_command(command, execution_timeout(timeout_secs), run_id, app).map_err(|error| {
-        format!(
-            "Could not start {label} (`{bin}`). Check the executable path in Settings. Details: {error}"
-        )
-    })
-}
-
 #[tauri::command]
 fn run_macaulay2(
     code: String,
     executable: Option<String>,
     timeout_secs: Option<u64>,
     run_id: Option<String>,
+    session: Option<String>,
     app: tauri::AppHandle,
     restricted: Option<bool>,
 ) -> Result<RunResult, String> {
     let bin = resolve_executable(executable, "M2");
     check_executable(&bin)?;
-    // `--script` must come first; it also implies --stop, --silent, and -q.
-    run_source_file(
-        &code,
-        ".m2",
-        "Macaulay2",
+    let key = format!(
+        "{}:macaulay2:{}:{}",
+        session.as_deref().unwrap_or("default"),
+        bin,
+        restricted.unwrap_or(false)
+    );
+    run_in_raw_session(
+        &key,
         &bin,
-        &["--script"],
-        timeout_secs,
-        run_id.as_deref(),
-        Some(&app),
-        restricted,
+        &code,
+        execution_timeout(timeout_secs),
+        RunContext {
+            run_id: run_id.as_deref(),
+            app: Some(&app),
+            restricted,
+        },
+        &MACAULAY2_SESSION,
     )
+    .map_err(|error| {
+        format!(
+            "Could not start Macaulay2 (`{bin}`). Check the executable path in Settings. Details: {error}"
+        )
+    })
 }
 
 #[tauri::command]
@@ -1988,6 +1963,12 @@ struct RawSessionSpec {
     sentinel: fn(&str) -> String,
     /// Whether some output reports an error.
     failed: fn(&str) -> bool,
+    /// Remove interpreter noise (echoed input, output labels) from a cell.
+    clean: fn(&str, &str) -> String,
+}
+
+fn identity_clean(output: &str, _request: &str) -> String {
+    output.to_string()
 }
 
 fn z3_sentinel(token: &str) -> String {
@@ -2008,12 +1989,44 @@ fn polymake_failed(output: &str) -> bool {
         .any(|line| line.trim_start().starts_with("polymake:") && line.contains("ERROR"))
 }
 
+fn macaulay2_sentinel(token: &str) -> String {
+    format!("<< \"{token}\" << endl")
+}
+
+fn macaulay2_failed(output: &str) -> bool {
+    output.lines().any(|line| line.contains(": error:"))
+}
+
+/// Interactive Macaulay2 echoes input and prints `oN = value` / `oN : Type`
+/// labels. Output display is disabled when the session starts, so what remains
+/// is the echoed request (removed here) and type labels.
+fn macaulay2_clean(output: &str, request: &str) -> String {
+    let echoed: std::collections::HashSet<&str> = request.lines().map(str::trim_end).collect();
+    let kept: Vec<&str> = output
+        .lines()
+        .filter(|line| {
+            let line = line.trim_end();
+            if echoed.contains(line) {
+                return false;
+            }
+            let is_type_label = line
+                .strip_prefix('o')
+                .and_then(|rest| rest.split_once(" : "))
+                .map(|(number, _)| number.chars().all(|c| c.is_ascii_digit()))
+                .unwrap_or(false);
+            !is_type_label
+        })
+        .collect();
+    kept.join("\n").trim().to_string()
+}
+
 const Z3_SESSION: RawSessionSpec = RawSessionSpec {
     args: &["-in", "-smt2"],
     label: "Z3",
     setup: None,
     sentinel: z3_sentinel,
     failed: z3_failed,
+    clean: identity_clean,
 };
 
 const POLYMAKE_SESSION: RawSessionSpec = RawSessionSpec {
@@ -2024,6 +2037,24 @@ const POLYMAKE_SESSION: RawSessionSpec = RawSessionSpec {
     setup: Some("$| = 1;\n"),
     sentinel: polymake_sentinel,
     failed: polymake_failed,
+    clean: identity_clean,
+};
+
+const MACAULAY2_SESSION: RawSessionSpec = RawSessionSpec {
+    args: &[
+        "--silent",
+        "--no-prompts",
+        "-q",
+        "--no-readline",
+        "--no-debug",
+    ],
+    label: "Macaulay2",
+    // Interactive M2 prints every result; notebook cells use script semantics
+    // (explicit `print` / `<<`) like the previous one-shot mode.
+    setup: Some("Thing#{Standard,Print} = x -> ();\n"),
+    sentinel: macaulay2_sentinel,
+    failed: macaulay2_failed,
+    clean: macaulay2_clean,
 };
 
 /// Run code in a persistent line-oriented process so state carries over
@@ -2073,16 +2104,17 @@ fn run_in_raw_session(
         .lock()
         .map_err(|_| format!("The {label} session is unavailable"))?;
 
+    // Drop messages left over from the previous run (for example the type
+    // label printed after the sentinel) before starting a new one.
+    while kernel.lines.try_recv().is_ok() {}
+
     let sentinel = format!(
         "TAU_DONE_{}",
         KERNEL_REQUESTS.fetch_add(1, Ordering::Relaxed)
     );
-    let request = format!(
-        "{}{}\n{}\n",
-        spec.setup.unwrap_or(""),
-        code.trim_end(),
-        (spec.sentinel)(&sentinel)
-    );
+    let setup = spec.setup.unwrap_or("");
+    let sentinel_text = (spec.sentinel)(&sentinel);
+    let request = format!("{setup}{}\n{sentinel_text}\n", code.trim_end());
     if let Err(error) = kernel
         .stdin
         .write_all(request.as_bytes())
@@ -2153,6 +2185,7 @@ fn run_in_raw_session(
             .lock()
             .map(|mut log| std::mem::take(&mut *log))
             .unwrap_or_default();
+        let output = (spec.clean)(&output, &request);
         let success = !(spec.failed)(&output) && !(spec.failed)(&errors);
         return Ok(RunResult::new(output, errors, success, false));
     }
@@ -2909,55 +2942,6 @@ mod tests {
     }
 
     #[cfg(unix)]
-    #[test]
-    fn runs_source_files_from_a_writable_temp_directory() {
-        let dir = tempfile::tempdir().expect("temp dir");
-        // A fake runtime: report its working directory and the script's
-        // directory, then leave a side-effect file next to the script.
-        let path = write_script(
-            dir.path(),
-            "#!/bin/sh\n\
-             echo \"cwd:$(/bin/pwd -P)\"\n\
-             echo \"script-dir:$(cd \"$(dirname \"$2\")\" && /bin/pwd -P)\"\n\
-             echo \"arg:$1\"\n\
-             cat \"$2\"\n\
-             touch side-effect.txt\n",
-        );
-        let bin = path.to_string_lossy().into_owned();
-        let result = run_source_file(
-            "make tau;\n",
-            ".m2",
-            "Macaulay2",
-            &bin,
-            &["--script"],
-            Some(10),
-            None,
-            None,
-            None,
-        )
-        .expect("script should run");
-        assert!(result.success, "{}", result.stderr);
-        assert!(result.stdout.contains("arg:--script"), "{}", result.stdout);
-        assert!(result.stdout.contains("make tau;"), "{}", result.stdout);
-        let field = |name: &str| {
-            result
-                .stdout
-                .lines()
-                .find_map(|line| line.strip_prefix(&format!("{name}:")))
-                .map(str::to_owned)
-                .unwrap_or_else(|| panic!("missing {name} in {}", result.stdout))
-        };
-        let cwd = field("cwd");
-        assert_ne!(
-            cwd, "/",
-            "the read-only app working directory must not be used"
-        );
-        assert_eq!(cwd, field("script-dir"));
-        // The script directory is temporary and removed after the run.
-        assert!(!std::path::Path::new(&cwd).exists(), "{cwd}");
-    }
-
-    #[cfg(unix)]
     fn runtime_available(program: &str) -> bool {
         command(program)
             .arg("--version")
@@ -3188,6 +3172,59 @@ mod tests {
             broken.stdout,
             broken.stderr
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn macaulay2_session_keeps_definitions_between_runs() {
+        if !runtime_available("M2") {
+            return;
+        }
+        let key = format!("test-m2-continuity-{}", std::process::id());
+        let first = run_in_raw_session(
+            &key,
+            "M2",
+            "a = 41\nb = a + 1",
+            Duration::from_secs(60),
+            RunContext {
+                run_id: None,
+                app: None,
+                restricted: None,
+            },
+            &MACAULAY2_SESSION,
+        )
+        .expect("M2 should start");
+        assert!(first.success, "{} {}", first.stdout, first.stderr);
+        let second = run_in_raw_session(
+            &key,
+            "M2",
+            "print(b + 1)",
+            Duration::from_secs(60),
+            RunContext {
+                run_id: None,
+                app: None,
+                restricted: None,
+            },
+            &MACAULAY2_SESSION,
+        )
+        .expect("M2 should respond");
+        let broken = run_in_raw_session(
+            &key,
+            "M2",
+            "1/0",
+            Duration::from_secs(60),
+            RunContext {
+                run_id: None,
+                app: None,
+                restricted: None,
+            },
+            &MACAULAY2_SESSION,
+        )
+        .expect("M2 should report the error");
+        stop_test_kernel(&key);
+        assert!(second.success, "{} {}", second.stdout, second.stderr);
+        assert!(second.stdout.contains("43"), "{}", second.stdout);
+        assert!(!broken.success, "{} {}", broken.stdout, broken.stderr);
     }
 
     #[cfg(unix)]

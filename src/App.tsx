@@ -69,7 +69,6 @@ import {
 import { trimHistory } from './lib/history';
 import { STORAGE_KEYS } from './lib/storageKeys';
 import { mergeLeanSources, remapLeanOutput } from './lib/leanContext';
-import { mergeScriptSources, remapScriptOutput } from './lib/scriptContext';
 import {
   addRecentDocument,
   loadRecentDocuments,
@@ -124,24 +123,6 @@ function selectResultOutput(result: RunResult): string {
 
 function baseName(path: string): string {
   return path.split(/[\\/]/).pop() || path;
-}
-
-/** One-shot script runtimes: each run is a fresh process with prepended context. */
-type ScriptRuntimeKind = 'macaulay2';
-
-const SCRIPT_RUNTIMES: Record<
-  ScriptRuntimeKind,
-  {
-    command: string;
-    label: string;
-    pathSetting: 'macaulay2Path';
-  }
-> = {
-  macaulay2: { command: 'run_macaulay2', label: 'Macaulay2', pathSetting: 'macaulay2Path' },
-};
-
-function isScriptRuntime(kind: CellKind): kind is ScriptRuntimeKind {
-  return kind in SCRIPT_RUNTIMES;
 }
 
 export default function App() {
@@ -674,7 +655,6 @@ export default function App() {
 
         let result: RunResult;
         let contextInfo: {
-          kind: 'lean' | ScriptRuntimeKind;
           included: number;
           truncated: boolean;
         } | null = null;
@@ -711,6 +691,15 @@ export default function App() {
             session,
             restricted: settings.restrictedNetwork,
           });
+        } else if (cell.kind === 'macaulay2') {
+          result = await invoke<RunResult>('run_macaulay2', {
+            code: cell.source,
+            executable: settings.macaulay2Path,
+            timeoutSecs: settings.timeoutSecs,
+            runId,
+            session,
+            restricted: settings.restrictedNetwork,
+          });
         } else if (cell.kind === 'polymake') {
           result = await invoke<RunResult>('run_polymake', {
             code: cell.source,
@@ -738,42 +727,6 @@ export default function App() {
             session,
             restricted: settings.restrictedNetwork,
           });
-        } else if (isScriptRuntime(cell.kind)) {
-          const runtime = SCRIPT_RUNTIMES[cell.kind];
-          const cells = docRef.current.cells;
-          const position = cells.findIndex((entry) => entry.id === cell.id);
-          const previous: string[] = [];
-          let contextTruncated = false;
-          for (const entry of cells.slice(0, Math.max(position, 0))) {
-            if (entry.kind !== cell.kind || !entry.source.trim()) continue;
-            const usable =
-              entry.status === 'ok' && runSourcesRef.current[entry.id] === entry.source;
-            if (!usable) {
-              contextTruncated = true;
-              break;
-            }
-            previous.push(entry.source);
-          }
-          const merged = mergeScriptSources(previous, cell.source);
-          if (merged.included > 0 || contextTruncated) {
-            contextInfo = {
-              kind: cell.kind,
-              included: merged.included,
-              truncated: contextTruncated,
-            };
-          }
-          result = await invoke<RunResult>(runtime.command, {
-            code: merged.code,
-            executable: settings[runtime.pathSetting],
-            timeoutSecs: settings.timeoutSecs,
-            runId,
-            restricted: settings.restrictedNetwork,
-          });
-          result = {
-            ...result,
-            stdout: remapScriptOutput(result.stdout, merged.offset),
-            stderr: remapScriptOutput(result.stderr, merged.offset),
-          };
         } else {
           const cells = docRef.current.cells;
           const position = cells.findIndex((entry) => entry.id === cell.id);
@@ -791,7 +744,7 @@ export default function App() {
           }
           const merged = mergeLeanSources(previous, cell.source);
           if (merged.included > 0 || contextTruncated) {
-            contextInfo = { kind: 'lean', included: merged.included, truncated: contextTruncated };
+            contextInfo = { included: merged.included, truncated: contextTruncated };
           }
           result = await invoke<RunResult>('run_lean', {
             code: merged.code,
@@ -832,9 +785,7 @@ export default function App() {
               ? `Execution stopped after ${settings.timeoutSecs}s`
               : result.success
                 ? contextInfo
-                  ? `${contextInfo.kind === 'lean' ? 'Lean' : SCRIPT_RUNTIMES[contextInfo.kind].label} ${
-                      contextInfo.kind === 'lean' ? 'compiled' : 'ran'
-                    } with ${contextInfo.included} earlier ${
+                  ? `Lean compiled with ${contextInfo.included} earlier ${
                       contextInfo.included === 1 ? 'cell' : 'cells'
                     } as context${contextInfo.truncated ? ' (stopped at an earlier changed cell)' : ''}`
                   : 'Execution completed'
@@ -1971,6 +1922,7 @@ export default function App() {
     (cell) =>
       cell.kind === 'python' ||
       cell.kind === 'sage' ||
+      cell.kind === 'macaulay2' ||
       cell.kind === 'polymake' ||
       cell.kind === 'oscar' ||
       cell.kind === 'z3' ||
