@@ -1063,19 +1063,20 @@ fn run_source_file(
     app: Option<&tauri::AppHandle>,
     restricted: Option<bool>,
 ) -> Result<RunResult, String> {
-    let mut file = tempfile::Builder::new()
-        .prefix("tau-")
-        .suffix(suffix)
-        .tempfile()
-        .map_err(|error| format!("Could not create a temporary {label} file: {error}"))?;
-    file.write_all(code.as_bytes())
-        .and_then(|_| file.flush())
+    // Run inside a writable directory: a packaged app starts with `/` as its
+    // working directory, and these runtimes write object and temporary files
+    // relative to the current directory.
+    let dir = tempfile::Builder::new()
+        .prefix("tau-script-")
+        .tempdir()
+        .map_err(|error| format!("Could not create a temporary {label} directory: {error}"))?;
+    let path = dir.path().join(format!("script{suffix}"));
+    std::fs::write(&path, code)
         .map_err(|error| format!("Could not write the temporary {label} file: {error}"))?;
-    let path = file.path().to_path_buf();
 
-    // The temporary file stays alive until the command has finished reading it.
+    // The temporary directory stays alive until the command has finished.
     let mut command = command(bin);
-    command.args(args).arg(&path);
+    command.current_dir(dir.path()).args(args).arg(&path);
     apply_sandbox(&mut command, restricted);
     run_command(command, execution_timeout(timeout_secs), run_id, app).map_err(|error| {
         format!(
@@ -1793,10 +1794,19 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn runs_source_files_through_a_temp_script() {
+    fn runs_source_files_from_a_writable_temp_directory() {
         let dir = tempfile::tempdir().expect("temp dir");
-        // A fake runtime: print the first argument, then the script contents.
-        let path = write_script(dir.path(), "#!/bin/sh\necho \"arg:$1\"\ncat \"$2\"\n");
+        // A fake runtime: report its working directory and the script's
+        // directory, then leave a side-effect file next to the script.
+        let path = write_script(
+            dir.path(),
+            "#!/bin/sh\n\
+             echo \"cwd:$(/bin/pwd -P)\"\n\
+             echo \"script-dir:$(cd \"$(dirname \"$2\")\" && /bin/pwd -P)\"\n\
+             echo \"arg:$1\"\n\
+             cat \"$2\"\n\
+             touch side-effect.txt\n",
+        );
         let bin = path.to_string_lossy().into_owned();
         let result = run_source_file(
             "make tau;\n",
@@ -1813,6 +1823,22 @@ mod tests {
         assert!(result.success, "{}", result.stderr);
         assert!(result.stdout.contains("arg:--script"), "{}", result.stdout);
         assert!(result.stdout.contains("make tau;"), "{}", result.stdout);
+        let field = |name: &str| {
+            result
+                .stdout
+                .lines()
+                .find_map(|line| line.strip_prefix(&format!("{name}:")))
+                .map(str::to_owned)
+                .unwrap_or_else(|| panic!("missing {name} in {}", result.stdout))
+        };
+        let cwd = field("cwd");
+        assert_ne!(
+            cwd, "/",
+            "the read-only app working directory must not be used"
+        );
+        assert_eq!(cwd, field("script-dir"));
+        // The script directory is temporary and removed after the run.
+        assert!(!std::path::Path::new(&cwd).exists(), "{cwd}");
     }
 
     #[cfg(unix)]
