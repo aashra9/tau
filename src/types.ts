@@ -13,11 +13,20 @@ export type CellStatus = 'ok' | 'error' | 'running';
 /** How the source editor and preview are arranged inside a cell. */
 export type CellLayout = 'stacked' | 'side-by-side';
 
+/** Rich output produced by a runtime (for example a Sage plot or math). */
+export interface Display {
+  /** MIME type, such as `image/png` or `text/latex`. */
+  mime: string;
+  /** Base64 for binary types, plain text for `text/*`. */
+  data: string;
+}
+
 export interface Cell {
   id: string;
   kind: CellKind;
   source: string;
   output?: string;
+  displays?: Display[];
   status?: CellStatus;
   elapsedMs?: number;
   layout?: CellLayout;
@@ -39,6 +48,7 @@ export interface RunResult {
   timed_out: boolean;
   cancelled?: boolean;
   pdf_path?: string;
+  displays?: Display[];
 }
 
 export interface ToolStatus {

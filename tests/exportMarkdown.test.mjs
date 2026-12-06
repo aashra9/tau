@@ -19,6 +19,31 @@ test('code cells are fenced with a language and followed by output', () => {
   );
 });
 
+test('rich displays are exported with the output', () => {
+  const cell = {
+    id: 'd',
+    kind: 'sage',
+    source: 'show(plot(sin(x)))',
+    output: '',
+    displays: [
+      { mime: 'image/png', data: 'aGVsbG8=' },
+      { mime: 'text/latex', data: '\\frac{1}{3} x^{3}' },
+    ],
+  };
+  assert.equal(
+    cellToMarkdown(cell),
+    [
+      '```python\nshow(plot(sin(x)))\n```',
+      '![output](data:image/png;base64,aGVsbG8=)',
+      '$$\\frac{1}{3} x^{3}$$',
+    ].join('\n\n'),
+  );
+  assert.equal(
+    cellToMarkdown(cell, { includeOutputs: false }),
+    '```python\nshow(plot(sin(x)))\n```',
+  );
+});
+
 test('a whole document starts with its title', () => {
   const markdown = documentToMarkdown({
     format: 'tau',

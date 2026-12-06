@@ -88,6 +88,37 @@ test('parsing an empty cell list adds a blank cell', () => {
   assert.equal(doc.cells[0].kind, 'markdown');
 });
 
+test('rich displays survive a save and load round-trip', () => {
+  const doc = createBlankDocument();
+  doc.cells = [
+    {
+      id: 's',
+      kind: 'sage',
+      source: 'show(plot(sin(x)))',
+      output: '',
+      displays: [
+        { mime: 'image/png', data: 'aGVsbG8=' },
+        { mime: 'text/latex', data: '\\frac{1}{3} x^{3}' },
+      ],
+    },
+  ];
+  const saved = JSON.parse(JSON.stringify(serializeDocument(doc)));
+  const parsed = parseDocument(JSON.stringify(saved));
+  assert.deepEqual(parsed.cells[0].displays, [
+    { mime: 'image/png', data: 'aGVsbG8=' },
+    { mime: 'text/latex', data: '\\frac{1}{3} x^{3}' },
+  ]);
+
+  // Unknown MIME types and malformed entries are dropped on load.
+  saved.cells[0].displays.push(
+    { mime: 'text/html', data: '<b>x</b>' },
+    { mime: 'image/png' },
+    { mime: 'text/latex', data: 42 },
+  );
+  const filtered = parseDocument(JSON.stringify(saved));
+  assert.equal(filtered.cells[0].displays?.length, 2);
+});
+
 test('Macaulay2 and Polymake cells survive a save and load round-trip', () => {
   const doc = createBlankDocument();
   doc.cells = [

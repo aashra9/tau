@@ -1429,6 +1429,21 @@ a:focus-visible {
   padding: 10px 14px;
   font: 10.5px/1.6 ui-monospace;
 }
+.output-image {
+  display: block;
+  max-width: calc(100% - 28px);
+  margin: 10px 14px;
+  padding: 8px;
+  border-radius: 6px;
+  background: #fff;
+}
+.output-latex {
+  padding: 6px 14px;
+  overflow-x: auto;
+}
+.output-latex .math-block {
+  margin: 6px 0;
+}
 .statusbar {
   flex: 0 0 auto;
   padding: 9px 2px 2px;

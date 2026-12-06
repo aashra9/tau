@@ -65,6 +65,9 @@ export const MAX_DOCUMENT_CELLS = 5_000;
 export const MAX_CELL_SOURCE_CHARS = 2_000_000;
 export const MAX_CELL_OUTPUT_CHARS = 2_000_000;
 export const MAX_DOCUMENT_TITLE_CHARS = 500;
+/** Saved rich displays per cell are bounded like text output. */
+export const MAX_CELL_DISPLAYS = 32;
+const DISPLAY_MIMES: ReadonlySet<string> = new Set(['image/png', 'text/latex']);
 
 let idCounter = 0;
 
@@ -100,7 +103,7 @@ export function createBlankDocument(): TauDocument {
 export function isFreshNotebook(doc: TauDocument): boolean {
   return (
     doc.cells.length > 0 &&
-    doc.cells.every((cell) => !cell.source.trim() && !cell.output)
+    doc.cells.every((cell) => !cell.source.trim() && !cell.output && !cell.displays?.length)
   );
 }
 
@@ -202,12 +205,26 @@ export function parseDocument(text: string): TauDocument {
         `Cell ${index + 1} has too much saved output (${output.length} characters; the limit is ${MAX_CELL_OUTPUT_CHARS}).`,
       );
     }
+    const displays: NonNullable<Cell['displays']> = [];
+    if (Array.isArray(cell.displays)) {
+      let displayChars = 0;
+      for (const entry of cell.displays.slice(0, MAX_CELL_DISPLAYS)) {
+        if (!entry || typeof entry !== 'object') continue;
+        const { mime, data } = entry as Record<string, unknown>;
+        if (typeof mime !== 'string' || !DISPLAY_MIMES.has(mime)) continue;
+        if (typeof data !== 'string' || !data) continue;
+        displayChars += data.length;
+        if (displayChars > MAX_CELL_OUTPUT_CHARS) break;
+        displays.push({ mime, data });
+      }
+    }
 
     return {
       id,
       kind: isCellKind(cell.kind) ? cell.kind : 'markdown',
       source,
       ...(output !== undefined ? { output } : {}),
+      ...(displays.length ? { displays } : {}),
       ...(cell.layout === 'stacked' || cell.layout === 'side-by-side'
         ? { layout: cell.layout }
         : {}),

@@ -1001,6 +1001,20 @@ function CellCardComponent({
                   <Trash2 size={12} />
                 </button>
               </div>
+              {cell.displays?.map((display, displayIndex) =>
+                display.mime === 'image/png' ? (
+                  <img
+                    key={`display-${displayIndex}`}
+                    className="output-image"
+                    alt="Cell output"
+                    src={`data:image/png;base64,${display.data}`}
+                  />
+                ) : display.mime === 'text/latex' ? (
+                  <div key={`display-${displayIndex}`} className="output-latex">
+                    <LatexPreview source={`\\[${display.data}\\]`} />
+                  </div>
+                ) : null,
+              )}
               {diagnostics.length > 0 ? (
                 <>
                   <div className="diagnostics">
@@ -1077,7 +1091,7 @@ function CellCardComponent({
                     </button>
                   )}
                 </>
-              ) : (
+              ) : cell.displays?.length ? null : (
                 <p className="output-empty">
                   No output yet.{' '}
                   {cell.kind === 'latex' ? 'Compile' : 'Run'} the cell to see its result here.

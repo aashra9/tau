@@ -2,7 +2,9 @@ import { describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen } from '@testing-library/react';
 import { CommandPalette } from '../../src/components/CommandPalette';
 import { SettingsModal } from '../../src/components/SettingsModal';
+import { CellCard } from '../../src/components/CellCard';
 import { DEFAULT_SETTINGS } from '../../src/lib/document';
+import type { Cell } from '../../src/types';
 
 describe('command palette', () => {
   it('filters and runs a command with the keyboard', () => {
@@ -90,5 +92,66 @@ describe('settings', () => {
     );
     expect(screen.getByText('Python 3.14.5')).toBeTruthy();
     expect(screen.getByText('Lean 4.20.0')).toBeTruthy();
+  });
+});
+
+describe('cell displays', () => {
+  const noop = vi.fn();
+
+  function renderCell(cell: Cell) {
+    return render(
+      <CellCard
+        cell={cell}
+        index={0}
+        total={1}
+        busy={false}
+        runMark="ok"
+        dragging={false}
+        active={false}
+        readingMode={false}
+        collapsed={false}
+        canRunFromHere={false}
+        canRunAbove={false}
+        onSourceChange={noop}
+        onRun={noop}
+        onCancel={noop}
+        onCompile={noop}
+        onRunFromHere={noop}
+        onRunAbove={noop}
+        onOpenSettings={noop}
+        onToggleCollapsed={noop}
+        onDelete={noop}
+        onDragStart={noop}
+        onDragEnd={noop}
+        onDropOn={noop}
+        onMoveBy={noop}
+        onMoveTo={noop}
+        onInsertAt={noop}
+        onChangeLayout={noop}
+        onDuplicate={noop}
+        onChangeKind={noop}
+        onClearOutput={noop}
+        onCopyText={noop}
+        onFocusCell={noop}
+        registerEditor={noop}
+        registerCard={noop}
+      />,
+    );
+  }
+
+  it('renders image and LaTeX displays from a run', () => {
+    renderCell({
+      id: 's',
+      kind: 'sage',
+      source: 'show(plot(sin(x)))',
+      output: '',
+      displays: [
+        { mime: 'image/png', data: 'aGVsbG8=' },
+        { mime: 'text/latex', data: '\\frac{1}{3} x^{3}' },
+      ],
+    });
+    const image = screen.getByRole('img', { name: 'Cell output' }) as HTMLImageElement;
+    expect(image.src.startsWith('data:image/png;base64,')).toBe(true);
+    expect(document.querySelector('.output-latex .katex')).toBeTruthy();
   });
 });

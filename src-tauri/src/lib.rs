@@ -23,6 +23,12 @@ const OUTPUT_TRUNCATED_MARKER: &[u8] = b"\n[output truncated at 2 MB]\n";
 /// How long a runtime's `--version` probe may run before it is killed.
 const TOOL_PROBE_TIMEOUT: Duration = Duration::from_secs(10);
 
+#[derive(Serialize, Deserialize, Clone)]
+struct Display {
+    mime: String,
+    data: String,
+}
+
 #[derive(Serialize)]
 struct RunResult {
     stdout: String,
@@ -32,6 +38,8 @@ struct RunResult {
     cancelled: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pdf_path: Option<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    displays: Vec<Display>,
 }
 
 impl RunResult {
@@ -43,6 +51,7 @@ impl RunResult {
             timed_out,
             cancelled: false,
             pdf_path: None,
+            displays: Vec::new(),
         }
     }
 }
@@ -444,6 +453,13 @@ _namespace = {'__name__': '__main__'}
 _preparse = None
 _write_lock = threading.Lock()
 _MAX_CAPTURE = 1000000
+_MAX_DISPLAY = 4000000
+_displays = []
+
+def _tau_display(_mime, _data):
+    if sum(len(_item['data']) for _item in _displays) + len(_data) > _MAX_DISPLAY:
+        return
+    _displays.append({'mime': _mime, 'data': _data})
 __TAU_PREAMBLE__
 
 def _emit(_payload):
@@ -478,6 +494,7 @@ for _line in _requests:
     except Exception:
         continue
     _current_id = _request.get('id', '')
+    _displays = []
     _out, _err = io.StringIO(), io.StringIO()
     _ok = True
     try:
@@ -489,7 +506,65 @@ for _line in _requests:
         while _tb is not None and _tb.tb_frame.f_code.co_filename == '<string>':
             _tb = _tb.tb_next
         traceback.print_exception(_type, _value, _tb, file=_err)
-    _emit({'id': _current_id, 'ok': _ok, 'stdout': _out.getvalue(), 'stderr': _err.getvalue()})
+    _emit({'id': _current_id, 'ok': _ok, 'stdout': _out.getvalue(), 'stderr': _err.getvalue(), 'displays': _displays})
+"#;
+
+/// Sage setup: import the Sage library, use its preparser, and route
+/// `show()` through Tau's display channel so plots become images and math
+/// becomes rendered LaTeX instead of plain text.
+const SAGE_PREAMBLE: &str = r#"
+exec('from sage.all import *', _namespace)
+from sage.repl.preparse import preparse as _preparse
+
+def _tau_sage_show(*_objs, **_options):
+    import base64, tempfile
+    from sage.plot.graphics import Graphics
+    from sage.plot.plot3d.base import Graphics3d
+    from sage.misc.latex import latex
+    _original = _namespace.get('_tau_original_show')
+    if not _objs:
+        if _original is not None:
+            _original()
+        return
+    for _obj in _objs:
+        if isinstance(_obj, (list, tuple)):
+            _tau_sage_show(*_obj, **_options)
+            continue
+        _is_graphic = isinstance(_obj, (Graphics, Graphics3d))
+        _handled = False
+        if _is_graphic:
+            _fd, _name = tempfile.mkstemp(suffix='.png')
+            os.close(_fd)
+            try:
+                try:
+                    _obj.save(_name, **_options)
+                except TypeError:
+                    _obj.save(_name)
+                with open(_name, 'rb') as _file:
+                    _tau_display('image/png', base64.b64encode(_file.read()).decode('ascii'))
+                _handled = True
+            except Exception:
+                _handled = False
+            finally:
+                try:
+                    os.unlink(_name)
+                except OSError:
+                    pass
+        if not _handled and not _is_graphic:
+            try:
+                _tex = latex(_obj)
+            except Exception:
+                _tex = ''
+            if _tex:
+                _tau_display('text/latex', _tex)
+                _handled = True
+        if not _handled and _original is not None:
+            _original(_obj, **_options)
+
+_namespace['_tau_original_show'] = _namespace.get('show')
+_namespace['show'] = _tau_sage_show
+if 'pretty_print' in _namespace:
+    _namespace['pretty_print'] = _tau_sage_show
 "#;
 
 #[derive(Deserialize)]
@@ -508,6 +583,8 @@ struct KernelResponse {
     stream: String,
     #[serde(default)]
     text: String,
+    #[serde(default)]
+    displays: Vec<Display>,
 }
 
 fn spawn_kernel(
@@ -516,7 +593,7 @@ fn spawn_kernel(
     restricted: Option<bool>,
 ) -> Result<Kernel, String> {
     let preamble = if language == "sage" {
-        "exec('from sage.all import *', _namespace)\nfrom sage.repl.preparse import preparse as _preparse"
+        SAGE_PREAMBLE
     } else {
         ""
     };
@@ -789,6 +866,7 @@ fn run_in_kernel(
             timed_out: false,
             cancelled: false,
             pdf_path: None,
+            displays: response.displays,
         });
     }
 
@@ -1839,6 +1917,56 @@ mod tests {
         assert_eq!(cwd, field("script-dir"));
         // The script directory is temporary and removed after the run.
         assert!(!std::path::Path::new(&cwd).exists(), "{cwd}");
+    }
+
+    #[cfg(unix)]
+    fn sage_available() -> bool {
+        Command::new("sage")
+            .arg("--version")
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .map(|status| status.success())
+            .unwrap_or(false)
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn sage_show_returns_rich_displays() {
+        if !sage_available() {
+            return;
+        }
+        let key = "test-sage-show";
+        let result = run_in_kernel(
+            key,
+            "sage",
+            "sage",
+            "x = var('x')\nshow(plot(sin(x), (x, -pi, pi)))\nshow(integrate(x**2, x))\nprint('plain text')",
+            Duration::from_secs(120),
+            RunContext {
+                run_id: None,
+                app: None,
+                restricted: None,
+            },
+        )
+        .expect("sage should run");
+        stop_test_kernel(key);
+        assert!(result.success, "{}", result.stderr);
+        assert!(result.stdout.contains("plain text"), "{}", result.stdout);
+        assert!(
+            result
+                .displays
+                .iter()
+                .any(|display| display.mime == "image/png" && !display.data.is_empty()),
+            "missing plot image"
+        );
+        assert!(
+            result
+                .displays
+                .iter()
+                .any(|display| display.mime == "text/latex" && display.data.contains("frac")),
+            "missing rendered math"
+        );
     }
 
     #[cfg(unix)]

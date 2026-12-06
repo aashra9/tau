@@ -51,6 +51,16 @@ export function cellToMarkdown(cell: Cell, options: MarkdownExportOptions = {}):
   const output = includeOutputs ? cell.output?.trim() : undefined;
   if (output) parts.push(`\`\`\`output\n${output}\n\`\`\``);
 
+  if (includeOutputs) {
+    for (const display of cell.displays ?? []) {
+      if (display.mime === 'text/latex') {
+        parts.push(`$$${display.data}$$`);
+      } else if (display.mime === 'image/png') {
+        parts.push(`![output](data:image/png;base64,${display.data})`);
+      }
+    }
+  }
+
   return parts.join('\n\n');
 }
 

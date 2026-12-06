@@ -115,10 +115,11 @@ function downloadFile(name: string, text: string, type = 'application/json') {
 }
 
 function selectResultOutput(result: RunResult): string {
-  return (
-    [result.stdout, result.stderr].filter(Boolean).join('\n').trim() ||
-    (result.success ? 'Completed successfully.' : 'No output.')
-  );
+  const text = [result.stdout, result.stderr].filter(Boolean).join('\n').trim();
+  if (text) return text;
+  // Displays render on their own; do not add a placeholder line under them.
+  if (result.displays?.length) return '';
+  return result.success ? 'Completed successfully.' : 'No output.';
 }
 
 function baseName(path: string): string {
@@ -424,7 +425,7 @@ export default function App() {
 
   const updateSource = useCallback(
     (id: string, source: string) => {
-      patchCell(id, { source, output: undefined, status: undefined });
+      patchCell(id, { source, output: undefined, displays: undefined, status: undefined });
       setDirty(true);
     },
     [patchCell],
@@ -631,6 +632,7 @@ export default function App() {
       patchCell(id, {
         status: 'running',
         output: 'Running locally…',
+        displays: undefined,
         elapsedMs: undefined,
         fromPreviousSession: false,
       });
@@ -765,6 +767,7 @@ export default function App() {
         discardStreamOutput(id);
         patchCell(id, {
           output: selectResultOutput(result),
+          displays: result.displays?.length ? result.displays : undefined,
           status: result.cancelled ? undefined : result.success ? 'ok' : 'error',
           elapsedMs,
         });
@@ -793,6 +796,7 @@ export default function App() {
           discardStreamOutput(id);
           patchCell(id, {
             output: String(error),
+            displays: undefined,
             status: 'error',
             elapsedMs: Math.round(performance.now() - startedAt),
           });
@@ -1455,6 +1459,7 @@ export default function App() {
                     kind: template.kind,
                     source: template.source,
                     output: undefined,
+                    displays: undefined,
                     status: undefined,
                     elapsedMs: undefined,
                   }
@@ -1494,7 +1499,14 @@ export default function App() {
         ...previous,
         cells: previous.cells.map((cell) =>
           cell.id === id
-            ? { ...cell, kind, output: undefined, status: undefined, elapsedMs: undefined }
+            ? {
+                ...cell,
+                kind,
+                output: undefined,
+                displays: undefined,
+                status: undefined,
+                elapsedMs: undefined,
+              }
             : cell,
         ),
       }));
@@ -1534,7 +1546,13 @@ export default function App() {
         ...previous,
         cells: previous.cells.map((cell) =>
           cell.id === id
-            ? { ...cell, output: undefined, status: undefined, elapsedMs: undefined }
+            ? {
+                ...cell,
+                output: undefined,
+                displays: undefined,
+                status: undefined,
+                elapsedMs: undefined,
+              }
             : cell,
         ),
       }));
