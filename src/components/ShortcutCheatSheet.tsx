@@ -14,8 +14,9 @@ const GROUPS: ReadonlyArray<ShortcutGroup> = [
       { keys: '⌘K', label: 'Command palette' },
       { keys: '⌘F', label: 'Find in notebook' },
       { keys: '⌘G / ⇧⌘G', label: 'Next or previous match' },
-      { keys: '⌘S', label: 'Save document' },
-      { keys: '⌘O', label: 'Open document' },
+      { keys: '⌘S', label: 'Save notebook' },
+      { keys: '⌘O', label: 'Open notebook' },
+      { keys: '⌘P', label: 'Print / Save as PDF' },
       { keys: '?', label: 'Show this shortcut sheet' },
       { keys: 'Esc', label: 'Close dialog or search' },
     ],
@@ -23,7 +24,7 @@ const GROUPS: ReadonlyArray<ShortcutGroup> = [
   {
     title: 'Notebook',
     items: [
-      { keys: '⌘↵ / ⇧↵', label: 'Run or compile the focused cell' },
+      { keys: '⇧↵ / ⌘↵', label: 'Run or compile the focused cell' },
       { keys: 'Tab / ⇧Tab', label: 'Indent or outdent in the editor' },
       { keys: '⌘B / ⌘I', label: 'Bold or italic in Markdown' },
       { keys: '⌘Z', label: 'Undo structural change' },

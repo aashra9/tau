@@ -12,5 +12,7 @@ export const STORAGE_KEYS = {
   lastCellKind: 'tau.last-cell-kind',
   outputWrap: 'tau.output-wrap',
   recentCommands: 'tau.recent-commands',
+  recentDocuments: 'tau.recent-documents.v1',
   firstRunHint: 'tau.first-run-hint-dismissed',
+  autoSave: 'tau.auto-save',
 } as const;

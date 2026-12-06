@@ -1128,11 +1128,21 @@ a:focus-visible {
 .document-title input {
   max-width: none;
   margin-top: 2px;
-  border-bottom-color: transparent;
-  font: 500 19px/1.2 Georgia, serif;
+  padding: 0 0 1px;
+  border: 0;
+  border-bottom: 1px solid transparent;
+  background: transparent;
+  color: var(--text-title);
+  outline: none;
+  font: 500 18px/1.3 Georgia, serif;
+  letter-spacing: 0.1px;
+}
+.document-title input:hover {
+  border-bottom-color: var(--border-faint);
 }
 .document-title input:focus {
   border-bottom-color: var(--border-quote);
+  color: var(--text-strong);
 }
 .document-title .eyebrow {
   font-size: 8px;
@@ -1485,6 +1495,10 @@ a:focus-visible {
 .draft-actions {
   display: flex;
   gap: 6px;
+}
+.trust-banner {
+  border-bottom-color: var(--warn-border);
+  background: color-mix(in srgb, var(--warn) 8%, var(--bg-head-nested));
 }
 .draft-banner button {
   padding: 4px 10px;
@@ -1887,18 +1901,6 @@ a:focus-visible {
 .cell-card.collapsed .cell-toolbar {
   border-bottom: 0;
   border-radius: var(--radius-md);
-}
-.cell-menu-kinds {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 2px;
-  padding: 2px 4px 5px;
-}
-.cell-menu-kinds button {
-  padding: 5px 7px;
-  border: 1px solid var(--border-faint);
-  border-radius: var(--radius-xs);
-  font-size: 9px;
 }
 .menu-chevron {
   margin-left: auto;
@@ -2761,11 +2763,6 @@ body.is-holding * {
   color: var(--text-hint);
   letter-spacing: 1.6px;
 }
-.document-title input {
-  padding-bottom: 1px;
-  font: 500 18px/1.3 Georgia, serif;
-  letter-spacing: 0.1px;
-}
 .doc-meta {
   color: var(--text-hint);
   letter-spacing: 0.2px;
@@ -3465,7 +3462,8 @@ body.is-holding * {
 }
 
 /* Add-cell keyboard hint */
-.picker-hint {  margin: 12px 2px 0;
+.picker-hint {
+  margin: 12px 2px 0;
   color: var(--text-hint);
   font: 9px ui-monospace;
 }
@@ -3478,8 +3476,8 @@ body.is-holding * {
   font: 9px ui-monospace;
 }
 
-/* Reading mode hides editing affordances around the notebook */
-.app[data-reading='on'] .starter-panel,
+/* Reading mode hides the onboarding hint; the starter panel stays so a blank
+   notebook never looks empty */
 .app[data-reading='on'] .first-run-hint {
   display: none;
 }
@@ -3497,8 +3495,289 @@ body.is-holding * {
   outline-offset: -2px;
 }
 
+/* --- Notebook workflow: recent files, run marks, changed cells --- */
+.dot.amber {
+  background: var(--warn);
+  box-shadow: 0 0 7px #d8b67255;
+}
+.cell-status.changed {
+  border-color: var(--warn-border);
+  color: var(--warn);
+}
+.cell-status.stale {
+  border-color: var(--warn-border);
+  border-style: dashed;
+  color: var(--warn);
+}
+.output-origin {
+  margin-right: auto;
+  color: var(--text-hint);
+  font: 9px ui-monospace, monospace;
+  letter-spacing: 0.4px;
+  text-transform: uppercase;
+}
+
+.cell-footer-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.footer-hint {
+  color: var(--text-hint);
+  font-style: italic;
+}
+
+.outline-state {
+  flex: 0 0 auto;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--dot-off);
+}
+.outline-state.running {
+  background: var(--text-pill-on);
+  animation: outline-pulse 1.2s ease-in-out infinite;
+}
+.outline-state.ok {
+  background: var(--dot-green);
+}
+.outline-state.error {
+  background: var(--dot-red);
+}
+.outline-state.changed {
+  background: var(--warn);
+}
+@keyframes outline-pulse {
+  50% {
+    opacity: 0.3;
+  }
+}
+
+.status-meta button.changed-count {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--warn);
+  font: inherit;
+  cursor: pointer;
+}
+.status-meta button.changed-count:hover {
+  color: var(--text-strong);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.status-meta button.failed-count {
+  color: var(--err);
+}
+.status-meta button.session-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text-hint);
+  font: inherit;
+  cursor: pointer;
+}
+.status-meta button.session-chip:hover {
+  color: var(--text-strong);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.status-meta .autosave-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--text-hint);
+}
+
+.runtime-checks .tool-detail {
+  margin-left: 6px;
+  color: var(--text-hint);
+  font-size: 10px;
+}
+
+/* Starter panel runtime strip */
+.starter-runtimes {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+.starter-runtimes small {
+  width: 100%;
+  color: var(--text-hint);
+  font-size: 11px;
+}
+.starter-runtime-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.starter-runtime-list button {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 8px;
+  border: 1px solid var(--border-pill);
+  border-radius: 999px;
+  background: none;
+  color: var(--text-hint);
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+}
+.starter-runtime-list button.on {
+  color: var(--text-strong);
+}
+.starter-runtime-list button:hover {
+  border-color: var(--border-on);
+}
+.cell-kind-wrap {
+  position: relative;
+  display: inline-flex;
+  min-width: 0;
+}
+.cell-kind-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 5px 2px 3px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: none;
+  color: inherit;
+  cursor: pointer;
+}
+.cell-kind-trigger:hover,
+.cell-kind-trigger[aria-expanded='true'] {
+  border-color: var(--border-faint);
+  background: var(--bg-head-nested);
+}
+.kind-chevron {
+  color: var(--text-hint);
+  opacity: 0.7;
+}
+.cell-kind-menu {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  z-index: 40;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 172px;
+  max-height: 238px;
+  overflow: auto;
+  padding: 4px;
+  border: 1px solid var(--border-modal);
+  border-radius: var(--radius-md);
+  background: var(--bg-modal);
+  box-shadow: var(--shadow-float);
+  scrollbar-width: thin;
+}
+.cell-kind-menu button {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 5px 7px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-xs);
+  background: none;
+  color: var(--text-secondary);
+  font: 500 10px ui-sans-serif;
+  text-align: left;
+  cursor: pointer;
+}
+.cell-kind-menu button:hover {
+  background: var(--bg-head-nested);
+  color: var(--text-strong);
+}
+.cell-kind-menu button.on {
+  background: var(--bg-selected);
+  color: var(--text-strong);
+}
+.cell-kind-menu .kind-icon {
+  width: 18px;
+  height: 18px;
+}
+.kind-check {
+  margin-left: auto;
+  color: var(--accent-ink);
+}
+
+/* Recent notebooks on the starter panel */
+.starter-recents {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border-faint);
+}
+.starter-recents .eyebrow {
+  color: var(--text-hint);
+}
+.starter-recent-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-top: 8px;
+}
+.starter-recent {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 5px 7px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: none;
+  color: var(--text-muted);
+  font: 500 10px ui-sans-serif;
+  text-align: left;
+  cursor: pointer;
+}
+.starter-recent:hover {
+  border-color: var(--border-faint);
+  background: var(--bg-head-nested);
+  color: var(--text-strong);
+}
+.starter-recent svg {
+  flex: 0 0 auto;
+  color: var(--text-hint);
+}
+.starter-recent span {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.starter-recent small {
+  flex: 0 0 auto;
+  margin-left: auto;
+  color: var(--text-hint);
+  font: 8.5px ui-monospace;
+}
+
 /* --- Print: the notebook as a document, not an app --- */
+/* Printed notebook heading (screen readers keep the topbar title instead) */
+.print-only-title {
+  display: none;
+}
+
 @media print {
+  .print-only-title {
+    display: block;
+    margin: 0 0 14px;
+    font-size: 20px;
+    font-weight: 500;
+    color: #111;
+  }
   :root,
   [data-theme='light'],
   [data-theme='dark'] {
@@ -3553,6 +3832,7 @@ body.is-holding * {
   .statusbar,
   .cell-insert,
   .cell-actions,
+  .cell-kind-menu,
   .cell-footer,
   .output-tools,
   .drag-handle,

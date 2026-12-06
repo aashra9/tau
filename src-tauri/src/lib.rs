@@ -1,19 +1,23 @@
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::{
     collections::HashMap,
-    io::{Read, Write},
+    io::{BufRead, BufReader, Read, Write},
     path::PathBuf,
-    process::{Child, Command, ExitStatus, Stdio},
+    process::{Child, ChildStdin, Command, ExitStatus, Stdio},
     sync::{
-        atomic::{AtomicBool, Ordering},
-        mpsc, Arc, LazyLock, Mutex,
+        atomic::{AtomicBool, AtomicU64, Ordering},
+        mpsc::{self, RecvTimeoutError},
+        Arc, LazyLock, Mutex,
     },
     thread,
     time::{Duration, Instant},
 };
+use tauri::Emitter;
 
 const DEFAULT_TIMEOUT_SECS: u64 = 120;
 const MAX_TIMEOUT_SECS: u64 = 3_600;
+/// Cap on captured/streamed output so a runaway print loop cannot exhaust memory.
+const MAX_OUTPUT_BYTES: usize = 2_000_000;
 
 #[derive(Serialize)]
 struct RunResult {
@@ -41,8 +45,11 @@ impl RunResult {
 
 /// A subprocess that can be stopped from another Tauri command.
 struct RunningProcess {
-    child: Mutex<Child>,
-    cancelled: AtomicBool,
+    child: Arc<Mutex<Child>>,
+    cancelled: Arc<AtomicBool>,
+    /// Persistent code sessions are interrupted with SIGINT so they can reply
+    /// with a traceback before being restarted.
+    interruptible: bool,
 }
 
 /// Processes started from the UI, keyed by the run id supplied by the frontend.
@@ -59,12 +66,164 @@ fn resolve_executable(executable: Option<String>, fallback: &str) -> String {
         .unwrap_or_else(|| fallback.to_string())
 }
 
+/// GUI apps on macOS inherit a minimal PATH from launchd, not the PATH from the
+/// user's shell. Merge in the usual tool locations so bare names like `sage`,
+/// `lean`, or `pdflatex` resolve for people who installed them with Homebrew,
+/// MacPorts, Elan, or a vendor installer.
+fn search_path() -> std::ffi::OsString {
+    static PATH: LazyLock<std::ffi::OsString> = LazyLock::new(|| {
+        let mut dirs: Vec<PathBuf> = std::env::var_os("PATH")
+            .map(|value| std::env::split_paths(&value).collect())
+            .unwrap_or_default();
+        for dir in [
+            "/opt/homebrew/bin",
+            "/opt/homebrew/sbin",
+            "/usr/local/bin",
+            "/usr/local/sbin",
+            "/opt/local/bin",
+            "/opt/local/sbin",
+            "/Library/TeX/texbin",
+            "/usr/texbin",
+        ] {
+            dirs.push(PathBuf::from(dir));
+        }
+        if let Some(home) = std::env::var_os("HOME") {
+            let home = PathBuf::from(home);
+            dirs.push(home.join(".local/bin"));
+            dirs.push(home.join(".cargo/bin"));
+            dirs.push(home.join(".elan/bin"));
+        }
+        let mut seen = std::collections::HashSet::new();
+        dirs.retain(|dir| seen.insert(dir.clone()));
+        std::env::join_paths(dirs).unwrap_or_default()
+    });
+    PATH.clone()
+}
+
+/// A command that can find tools installed outside the GUI's minimal PATH.
+fn command(program: &str) -> Command {
+    let mut command = Command::new(program);
+    command.env("PATH", search_path());
+    command
+}
+
+/// Catch the common configuration mistakes before spawning. Bare command names
+/// are resolved through PATH, so only explicit paths can be inspected here.
+fn check_executable(program: &str) -> Result<(), String> {
+    if !program.contains('/') {
+        return Ok(());
+    }
+    let path = PathBuf::from(program);
+    if path.is_dir() {
+        return Err(format!(
+            "`{program}` is a directory, not an executable. Point Settings at the executable file."
+        ));
+    }
+    if !path.exists() {
+        return Err(format!(
+            "`{program}` does not exist. Check the path in Settings."
+        ));
+    }
+    Ok(())
+}
+
 fn execution_timeout(seconds: Option<u64>) -> Duration {
     Duration::from_secs(
         seconds
             .unwrap_or(DEFAULT_TIMEOUT_SECS)
             .clamp(1, MAX_TIMEOUT_SECS),
     )
+}
+
+/// macOS: wrap a command in `sandbox-exec` with network access denied.
+/// This is a best-effort guard, not a full sandbox: file access stays as-is.
+fn apply_sandbox(command: &mut Command, restricted: Option<bool>) {
+    if restricted != Some(true) {
+        return;
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let program = command.get_program().to_owned();
+        let args: Vec<std::ffi::OsString> = command.get_args().map(|arg| arg.to_owned()).collect();
+        let envs: Vec<(std::ffi::OsString, Option<std::ffi::OsString>)> = command
+            .get_envs()
+            .map(|(key, value)| (key.to_owned(), value.map(|value| value.to_owned())))
+            .collect();
+        let current_dir = command.get_current_dir().map(|dir| dir.to_owned());
+
+        let mut sandboxed = Command::new("/usr/bin/sandbox-exec");
+        sandboxed
+            .arg("-p")
+            .arg("(version 1)(allow default)(deny network*)")
+            .arg(&program)
+            .args(&args);
+        for (key, value) in envs {
+            match value {
+                Some(value) => {
+                    sandboxed.env(key, value);
+                }
+                None => {
+                    sandboxed.env_remove(key);
+                }
+            }
+        }
+        if let Some(dir) = current_dir {
+            sandboxed.current_dir(dir);
+        }
+        *command = sandboxed;
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = command;
+}
+
+/// Stream a chunk of a running cell to the frontend. Best-effort: a closed
+/// window must never break execution.
+fn emit_run_output(app: &tauri::AppHandle, run_id: Option<&str>, stream: &str, text: &str) {
+    if text.is_empty() {
+        return;
+    }
+    let payload = serde_json::json!({
+        "runId": run_id.unwrap_or_default(),
+        "stream": stream,
+        "text": text,
+    });
+    let _ = app.emit("tau-run-output", payload);
+}
+
+/// Read a pipe line by line, streaming each line and returning the full text
+/// (capped) once the pipe closes.
+fn drain_pipe<R: Read>(
+    pipe: R,
+    app: Option<tauri::AppHandle>,
+    run_id: Option<String>,
+    stream: &'static str,
+    tx: mpsc::Sender<Vec<u8>>,
+) {
+    let mut reader = BufReader::new(pipe);
+    let mut all = Vec::new();
+    let mut line = Vec::new();
+    loop {
+        line.clear();
+        match reader.read_until(b'\n', &mut line) {
+            Ok(0) => break,
+            Ok(_) => {
+                all.extend_from_slice(&line);
+                if all.len() <= MAX_OUTPUT_BYTES {
+                    if let Some(app) = &app {
+                        emit_run_output(
+                            app,
+                            run_id.as_deref(),
+                            stream,
+                            &String::from_utf8_lossy(&line),
+                        );
+                    }
+                }
+            }
+            Err(_) => break,
+        }
+    }
+    all.truncate(MAX_OUTPUT_BYTES);
+    let _ = tx.send(all);
 }
 
 /// Run a command while draining stdout/stderr and enforcing a wall-clock timeout.
@@ -76,6 +235,7 @@ fn run_command(
     mut command: Command,
     limit: Duration,
     run_id: Option<&str>,
+    app: Option<&tauri::AppHandle>,
 ) -> Result<RunResult, String> {
     command
         .stdin(Stdio::null())
@@ -83,9 +243,12 @@ fn run_command(
         .stderr(Stdio::piped());
 
     let child = command.spawn().map_err(|error| error.to_string())?;
+    let child = Arc::new(Mutex::new(child));
+    let cancelled = Arc::new(AtomicBool::new(false));
     let process = Arc::new(RunningProcess {
-        child: Mutex::new(child),
-        cancelled: AtomicBool::new(false),
+        child: child.clone(),
+        cancelled: cancelled.clone(),
+        interruptible: false,
     });
     if let Some(id) = run_id {
         if let Ok(mut running) = RUNNING.lock() {
@@ -93,15 +256,14 @@ fn run_command(
         }
     }
 
-    let mut child = process
-        .child
+    let mut child = child
         .lock()
         .map_err(|_| "Could not monitor the process".to_string())?;
-    let mut stdout_pipe = child
+    let stdout_pipe = child
         .stdout
         .take()
         .ok_or_else(|| "Could not capture command output".to_string())?;
-    let mut stderr_pipe = child
+    let stderr_pipe = child
         .stderr
         .take()
         .ok_or_else(|| "Could not capture command errors".to_string())?;
@@ -111,15 +273,15 @@ fn run_command(
     let (stdout_tx, stdout_rx) = mpsc::channel();
     let (stderr_tx, stderr_rx) = mpsc::channel();
 
+    let stdout_app = app.cloned();
+    let stderr_app = app.cloned();
+    let stdout_id = run_id.map(str::to_string);
+    let stderr_id = run_id.map(str::to_string);
     thread::spawn(move || {
-        let mut buffer = Vec::new();
-        let _ = stdout_pipe.read_to_end(&mut buffer);
-        let _ = stdout_tx.send(buffer);
+        drain_pipe(stdout_pipe, stdout_app, stdout_id, "stdout", stdout_tx);
     });
     thread::spawn(move || {
-        let mut buffer = Vec::new();
-        let _ = stderr_pipe.read_to_end(&mut buffer);
-        let _ = stderr_tx.send(buffer);
+        drain_pipe(stderr_pipe, stderr_app, stderr_id, "stderr", stderr_tx);
     });
 
     let started = Instant::now();
@@ -196,6 +358,415 @@ fn run_command(
     Ok(result)
 }
 
+/// A long-lived Python/Sage process so definitions survive from cell to cell.
+struct Kernel {
+    child: Arc<Mutex<Child>>,
+    stdin: ChildStdin,
+    lines: mpsc::Receiver<String>,
+    stderr_log: Arc<Mutex<String>>,
+}
+
+type KernelHandle = Arc<Mutex<Kernel>>;
+type KernelEntry = (KernelHandle, Arc<Mutex<Child>>);
+
+static KERNELS: LazyLock<Mutex<HashMap<String, KernelEntry>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+static KERNEL_REQUESTS: AtomicU64 = AtomicU64::new(0);
+
+/// Reads one JSON request per line, executes it in a shared namespace, and
+/// replies with one JSON line. User stdin is redirected to /dev/null so code
+/// cannot consume the protocol stream.
+const KERNEL_DRIVER: &str = r#"
+import sys, os, io, json, traceback, contextlib, threading
+
+_requests = sys.stdin
+sys.stdin = open(os.devnull, 'r')
+_namespace = {'__name__': '__main__'}
+_preparse = None
+_write_lock = threading.Lock()
+_MAX_CAPTURE = 1000000
+__TAU_PREAMBLE__
+
+def _emit(_payload):
+    with _write_lock:
+        sys.__stdout__.write(json.dumps(_payload) + '\n')
+        sys.__stdout__.flush()
+
+class _Tee:
+    def __init__(self, _capture, _stream):
+        self._capture = _capture
+        self._stream = _stream
+    def write(self, _text):
+        if not _text:
+            return 0
+        _room = _MAX_CAPTURE - self._capture.tell()
+        if _room > 0:
+            self._capture.write(_text[:_room])
+        _emit({'id': _current_id, 'partial': True, 'stream': self._stream, 'text': _text})
+        return len(_text)
+    def flush(self):
+        pass
+
+def _tau_exec(_code, _label):
+    if _preparse is not None:
+        _code = _preparse(_code)
+    exec(compile(_code, _label, 'exec'), _namespace)
+
+_current_id = ''
+for _line in _requests:
+    try:
+        _request = json.loads(_line)
+    except Exception:
+        continue
+    _current_id = _request.get('id', '')
+    _out, _err = io.StringIO(), io.StringIO()
+    _ok = True
+    try:
+        with contextlib.redirect_stdout(_Tee(_out, 'stdout')), contextlib.redirect_stderr(_Tee(_err, 'stderr')):
+            _tau_exec(_request.get('code', ''), _request.get('label', '<cell>'))
+    except BaseException:
+        _ok = False
+        _type, _value, _tb = sys.exc_info()
+        while _tb is not None and _tb.tb_frame.f_code.co_filename == '<string>':
+            _tb = _tb.tb_next
+        traceback.print_exception(_type, _value, _tb, file=_err)
+    _emit({'id': _current_id, 'ok': _ok, 'stdout': _out.getvalue(), 'stderr': _err.getvalue()})
+"#;
+
+#[derive(Deserialize)]
+struct KernelResponse {
+    #[serde(default)]
+    id: String,
+    #[serde(default)]
+    ok: bool,
+    #[serde(default)]
+    stdout: String,
+    #[serde(default)]
+    stderr: String,
+    #[serde(default)]
+    partial: bool,
+    #[serde(default)]
+    stream: String,
+    #[serde(default)]
+    text: String,
+}
+
+fn spawn_kernel(
+    language: &str,
+    executable: &str,
+    restricted: Option<bool>,
+) -> Result<Kernel, String> {
+    let preamble = if language == "sage" {
+        "exec('from sage.all import *', _namespace)\nfrom sage.repl.preparse import preparse as _preparse"
+    } else {
+        ""
+    };
+    let driver = KERNEL_DRIVER.replace("__TAU_PREAMBLE__", preamble);
+
+    let mut command = command(executable);
+    if language == "sage" {
+        command.arg("-python");
+    }
+    command.args(["-u", "-c", &driver]);
+    apply_sandbox(&mut command, restricted);
+    command
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+
+    let mut child = command.spawn().map_err(|error| {
+        format!("Could not start the {language} session (`{executable}`): {error}")
+    })?;
+    let stdin = child
+        .stdin
+        .take()
+        .ok_or_else(|| "Could not open the session input".to_string())?;
+    let stdout = child
+        .stdout
+        .take()
+        .ok_or_else(|| "Could not read the session output".to_string())?;
+    let stderr = child
+        .stderr
+        .take()
+        .ok_or_else(|| "Could not read the session errors".to_string())?;
+
+    let (tx, lines) = mpsc::channel();
+    thread::spawn(move || {
+        for line in BufReader::new(stdout).lines() {
+            match line {
+                Ok(line) => {
+                    if tx.send(line).is_err() {
+                        break;
+                    }
+                }
+                Err(_) => break,
+            }
+        }
+    });
+
+    let stderr_log = Arc::new(Mutex::new(String::new()));
+    let log = stderr_log.clone();
+    thread::spawn(move || {
+        for line in BufReader::new(stderr).lines().map_while(Result::ok) {
+            if let Ok(mut log) = log.lock() {
+                if log.len() < 4_000 {
+                    log.push_str(&line);
+                    log.push('\n');
+                }
+            }
+        }
+    });
+
+    let mut kernel = Kernel {
+        child: Arc::new(Mutex::new(child)),
+        stdin,
+        lines,
+        stderr_log,
+    };
+
+    // Health check: make sure the interpreter actually started before the UI
+    // waits on the first cell. Sage imports sage.all first, which can be slow.
+    let ping = serde_json::json!({"id": "__ping__", "code": "pass", "label": "<ping>"});
+    if writeln!(kernel.stdin, "{ping}")
+        .and_then(|_| kernel.stdin.flush())
+        .is_err()
+    {
+        kill_kernel(&kernel);
+        return Err(format!("The {language} session exited while starting"));
+    }
+    let deadline = Duration::from_secs(if language == "sage" { 60 } else { 15 });
+    let started = Instant::now();
+    loop {
+        let remaining = deadline.saturating_sub(started.elapsed());
+        if remaining.is_zero() {
+            kill_kernel(&kernel);
+            return Err(format!(
+                "The {language} session did not respond within {} seconds",
+                deadline.as_secs()
+            ));
+        }
+        match kernel.lines.recv_timeout(remaining) {
+            Ok(line) => {
+                let Ok(response) = serde_json::from_str::<KernelResponse>(&line) else {
+                    continue;
+                };
+                if response.id != "__ping__" || response.partial {
+                    continue;
+                }
+                if !response.ok {
+                    kill_kernel(&kernel);
+                    return Err(format!("The {language} session did not start correctly"));
+                }
+                break;
+            }
+            Err(_) => {
+                kill_kernel(&kernel);
+                return Err(format!(
+                    "The {language} session did not respond within {} seconds",
+                    deadline.as_secs()
+                ));
+            }
+        }
+    }
+    Ok(kernel)
+}
+
+fn drop_kernel(key: &str) {
+    if let Ok(mut kernels) = KERNELS.lock() {
+        kernels.remove(key);
+    }
+}
+
+fn kill_kernel(kernel: &Kernel) {
+    if let Ok(mut child) = kernel.child.lock() {
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+}
+
+/// Execution context shared by kernel runs.
+struct RunContext<'a> {
+    run_id: Option<&'a str>,
+    app: Option<&'a tauri::AppHandle>,
+    restricted: Option<bool>,
+}
+
+/// Run code inside the persistent session for `key`, starting one if needed.
+fn run_in_kernel(
+    key: &str,
+    language: &str,
+    executable: &str,
+    code: &str,
+    limit: Duration,
+    context: RunContext<'_>,
+) -> Result<RunResult, String> {
+    let RunContext {
+        run_id,
+        app,
+        restricted,
+    } = context;
+    let kernel = {
+        let mut kernels = KERNELS
+            .lock()
+            .map_err(|_| "The code session is unavailable".to_string())?;
+        match kernels.get(key) {
+            Some((kernel, _)) => kernel.clone(),
+            None => {
+                let kernel = Arc::new(Mutex::new(spawn_kernel(language, executable, restricted)?));
+                let child = kernel
+                    .lock()
+                    .map_err(|_| "The code session is unavailable".to_string())?
+                    .child
+                    .clone();
+                kernels.insert(key.to_string(), (kernel.clone(), child));
+                kernel
+            }
+        }
+    };
+    let mut kernel = kernel
+        .lock()
+        .map_err(|_| "The code session is unavailable".to_string())?;
+
+    let request_id = run_id
+        .map(str::to_string)
+        .unwrap_or_else(|| format!("k{}", KERNEL_REQUESTS.fetch_add(1, Ordering::Relaxed)));
+    let request = serde_json::json!({
+        "id": request_id,
+        "code": code,
+        "label": format!("<{language} cell>"),
+    });
+    if let Err(error) = writeln!(kernel.stdin, "{request}").and_then(|_| kernel.stdin.flush()) {
+        kill_kernel(&kernel);
+        drop(kernel);
+        drop_kernel(key);
+        return Err(format!(
+            "The {language} session ended before the cell could run: {error}"
+        ));
+    }
+
+    let cancelled = Arc::new(AtomicBool::new(false));
+    let process = Arc::new(RunningProcess {
+        child: kernel.child.clone(),
+        cancelled: cancelled.clone(),
+        interruptible: true,
+    });
+    if let Some(id) = run_id {
+        if let Ok(mut running) = RUNNING.lock() {
+            running.insert(id.to_string(), process);
+        }
+    }
+
+    let started = Instant::now();
+    let mut response: Option<KernelResponse> = None;
+    let mut timed_out = false;
+    loop {
+        let remaining = limit.saturating_sub(started.elapsed());
+        if remaining.is_zero() {
+            timed_out = true;
+            break;
+        }
+        match kernel.lines.recv_timeout(remaining) {
+            Ok(line) => {
+                if let Ok(parsed) = serde_json::from_str::<KernelResponse>(&line) {
+                    if parsed.id == request_id {
+                        if parsed.partial {
+                            if let Some(app) = app {
+                                emit_run_output(app, run_id, &parsed.stream, &parsed.text);
+                            }
+                        } else {
+                            response = Some(parsed);
+                            break;
+                        }
+                    }
+                }
+            }
+            Err(RecvTimeoutError::Timeout) => {
+                timed_out = true;
+                break;
+            }
+            Err(RecvTimeoutError::Disconnected) => break,
+        }
+    }
+
+    if let Some(id) = run_id {
+        if let Ok(mut running) = RUNNING.lock() {
+            running.remove(id);
+        }
+    }
+
+    if let Some(response) = response {
+        let was_cancelled = cancelled.load(Ordering::SeqCst);
+        if was_cancelled {
+            // The SIGINT was handled by the driver; restart so the next cell
+            // starts from a predictable state.
+            kill_kernel(&kernel);
+            drop(kernel);
+            drop_kernel(key);
+            let mut stderr = response.stderr;
+            if !stderr.is_empty() && !stderr.ends_with('\n') {
+                stderr.push('\n');
+            }
+            stderr.push_str("Execution cancelled; the code session was restarted.");
+            let mut result = RunResult::new(response.stdout, stderr, false, false);
+            result.cancelled = true;
+            return Ok(result);
+        }
+        return Ok(RunResult {
+            stdout: response.stdout,
+            stderr: response.stderr,
+            success: response.ok,
+            timed_out: false,
+            cancelled: false,
+            pdf_path: None,
+        });
+    }
+
+    let was_cancelled = cancelled.load(Ordering::SeqCst);
+    kill_kernel(&kernel);
+    let log = kernel
+        .stderr_log
+        .lock()
+        .map(|log| log.clone())
+        .unwrap_or_default();
+    drop(kernel);
+    drop_kernel(key);
+
+    let mut stderr = String::new();
+    if was_cancelled {
+        stderr.push_str("Execution cancelled; the code session was restarted.");
+    } else if timed_out {
+        stderr.push_str(&format!(
+            "Execution timed out after {} second(s); the code session was restarted.",
+            limit.as_secs()
+        ));
+    } else {
+        stderr.push_str("The code session ended unexpectedly.");
+        if !log.trim().is_empty() {
+            stderr.push_str("\n\n");
+            stderr.push_str(log.trim());
+        }
+    }
+
+    let mut result = RunResult::new(String::new(), stderr, false, timed_out);
+    result.cancelled = was_cancelled;
+    Ok(result)
+}
+
+/// Stop every persistent code session (used on document changes and exit).
+#[tauri::command]
+fn reset_kernels() {
+    let entries: Vec<KernelEntry> = KERNELS
+        .lock()
+        .map(|mut kernels| kernels.drain().map(|(_, entry)| entry).collect())
+        .unwrap_or_default();
+    for (_, child) in entries {
+        if let Ok(mut child) = child.lock() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    }
+}
+
 /// Stop a running cell by the run id the frontend passed to its run command.
 #[tauri::command]
 fn cancel_run(run_id: String) -> bool {
@@ -207,6 +778,22 @@ fn cancel_run(run_id: String) -> bool {
         return false;
     };
     process.cancelled.store(true, Ordering::SeqCst);
+    if process.interruptible {
+        #[cfg(unix)]
+        {
+            if let Ok(child) = process.child.lock() {
+                let sent = Command::new("kill")
+                    .arg("-INT")
+                    .arg(child.id().to_string())
+                    .status()
+                    .map(|status| status.success())
+                    .unwrap_or(false);
+                if sent {
+                    return true;
+                }
+            }
+        }
+    }
     process
         .child
         .lock()
@@ -220,11 +807,29 @@ fn run_sage(
     executable: Option<String>,
     timeout_secs: Option<u64>,
     run_id: Option<String>,
+    session: Option<String>,
+    app: tauri::AppHandle,
+    restricted: Option<bool>,
 ) -> Result<RunResult, String> {
-    let mut command = Command::new(resolve_executable(executable, "sage"));
-    command.arg("-c").arg(code);
-    run_command(command, execution_timeout(timeout_secs), run_id.as_deref()).map_err(|error| {
-        format!("Could not start SageMath. Check the executable path in Settings. Details: {error}")
+    let bin = resolve_executable(executable, "sage");
+    check_executable(&bin)?;
+    let key = format!("{}:sage", session.as_deref().unwrap_or("default"));
+    run_in_kernel(
+        &key,
+        "sage",
+        &bin,
+        &code,
+        execution_timeout(timeout_secs),
+        RunContext {
+            run_id: run_id.as_deref(),
+            app: Some(&app),
+            restricted,
+        },
+    )
+    .map_err(|error| {
+        format!(
+            "Could not start SageMath (`{bin}`). Check the executable path in Settings. Details: {error}"
+        )
     })
 }
 
@@ -234,11 +839,29 @@ fn run_python(
     executable: Option<String>,
     timeout_secs: Option<u64>,
     run_id: Option<String>,
+    session: Option<String>,
+    app: tauri::AppHandle,
+    restricted: Option<bool>,
 ) -> Result<RunResult, String> {
-    let mut command = Command::new(resolve_executable(executable, "python3"));
-    command.arg("-c").arg(code);
-    run_command(command, execution_timeout(timeout_secs), run_id.as_deref()).map_err(|error| {
-        format!("Could not start Python. Check the executable path in Settings. Details: {error}")
+    let bin = resolve_executable(executable, "python3");
+    check_executable(&bin)?;
+    let key = format!("{}:python", session.as_deref().unwrap_or("default"));
+    run_in_kernel(
+        &key,
+        "python",
+        &bin,
+        &code,
+        execution_timeout(timeout_secs),
+        RunContext {
+            run_id: run_id.as_deref(),
+            app: Some(&app),
+            restricted,
+        },
+    )
+    .map_err(|error| {
+        format!(
+            "Could not start Python (`{bin}`). Check the executable path in Settings. Details: {error}"
+        )
     })
 }
 
@@ -249,8 +872,11 @@ fn run_lean(
     project_dir: Option<String>,
     timeout_secs: Option<u64>,
     run_id: Option<String>,
+    app: tauri::AppHandle,
+    restricted: Option<bool>,
 ) -> Result<RunResult, String> {
     let bin = resolve_executable(executable, "lean");
+    check_executable(&bin)?;
 
     let mut file = tempfile::Builder::new()
         .prefix("tau-")
@@ -274,27 +900,34 @@ fn run_lean(
                 ));
             }
             if root.join("lakefile.lean").exists() || root.join("lakefile.toml").exists() {
-                let mut command = Command::new("lake");
+                let mut command = command("lake");
                 command.current_dir(&root).arg("env").arg(&bin).arg(&path);
                 command
             } else {
-                let mut command = Command::new(&bin);
+                let mut command = command(&bin);
                 command.current_dir(&root).arg(&path);
                 command
             }
         }
         None => {
-            let mut command = Command::new(&bin);
+            let mut command = command(&bin);
             command.arg(&path);
             command
         }
     };
 
     // The temporary file stays alive until the command has finished reading it.
-    let mut result = run_command(command, execution_timeout(timeout_secs), run_id.as_deref())
-        .map_err(|error| {
+    let mut command = command;
+    apply_sandbox(&mut command, restricted);
+    let mut result = run_command(
+        command,
+        execution_timeout(timeout_secs),
+        run_id.as_deref(),
+        Some(&app),
+    )
+    .map_err(|error| {
             format!(
-                "Could not start Lean. Check the Lean installation and project settings. Details: {error}"
+                "Could not start Lean (`{bin}`). Check the Lean installation and project settings. Details: {error}"
             )
         })?;
 
@@ -303,6 +936,13 @@ fn run_lean(
             "\n\nHint: Mathlib is not available because no Lake project is configured. Remove \
              `import Mathlib` to use core Lean, or create a project with Mathlib (`lake update`, \
              `lake exe cache get`) and set its directory as the Lean project in Settings.",
+        );
+    }
+
+    if !result.success && !result.cancelled && !has_project && code.contains('ℕ') {
+        result.stderr.push_str(
+            "\n\nHint: `ℕ` is Mathlib notation. Core Lean uses `Nat` (for example \
+             `example (n : Nat) : n + 0 = n := rfl`), or configure a Mathlib project in Settings.",
         );
     }
 
@@ -315,6 +955,8 @@ fn compile_latex(
     engine: Option<String>,
     timeout_secs: Option<u64>,
     run_id: Option<String>,
+    app: tauri::AppHandle,
+    restricted: Option<bool>,
 ) -> Result<RunResult, String> {
     let dir = tempfile::tempdir()
         .map_err(|error| format!("Could not create a temp directory: {error}"))?;
@@ -322,17 +964,25 @@ fn compile_latex(
     std::fs::write(&tex_path, source)
         .map_err(|error| format!("Could not write the LaTeX source: {error}"))?;
 
-    let mut command = Command::new(resolve_executable(engine, "pdflatex"));
+    let bin = resolve_executable(engine, "pdflatex");
+    check_executable(&bin)?;
+    let mut command = command(&bin);
     command.current_dir(dir.path()).args([
         "-interaction=nonstopmode",
         "-halt-on-error",
         "tau-export.tex",
     ]);
+    apply_sandbox(&mut command, restricted);
 
-    let mut run = run_command(command, execution_timeout(timeout_secs), run_id.as_deref())
-        .map_err(|error| {
-            format!("Could not start LaTeX. Check the engine path in Settings. Details: {error}")
-        })?;
+    let mut run = run_command(
+        command,
+        execution_timeout(timeout_secs),
+        run_id.as_deref(),
+        Some(&app),
+    )
+    .map_err(|error| {
+        format!("Could not start LaTeX. Check the engine path in Settings. Details: {error}")
+    })?;
 
     if run.success {
         let pdf = dir.path().join("tau-export.pdf");
@@ -376,18 +1026,32 @@ fn check_tools(
     lean_project: Option<String>,
     pdflatex: Option<String>,
 ) -> serde_json::Value {
-    fn check(bin: &str) -> bool {
+    /// Returns whether the tool runs and its first version line.
+    fn check(bin: &str) -> (bool, String) {
         if bin.trim().is_empty() {
-            return false;
+            return (false, String::new());
         }
-        Command::new(bin)
+        match Command::new(bin)
+            .env("PATH", search_path())
             .arg("--version")
             .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status()
-            .map(|status| status.success())
-            .unwrap_or(false)
+            .output()
+        {
+            Ok(output) => {
+                let mut text = String::from_utf8_lossy(&output.stdout).into_owned();
+                if text.trim().is_empty() {
+                    text = String::from_utf8_lossy(&output.stderr).into_owned();
+                }
+                let version = text
+                    .lines()
+                    .find(|line| !line.trim().is_empty())
+                    .unwrap_or_default()
+                    .trim()
+                    .to_string();
+                (output.status.success(), version)
+            }
+            Err(_) => (false, String::new()),
+        }
     }
 
     let mathlib = mathlib_available(lean_project.as_deref());
@@ -397,17 +1061,46 @@ fn check_tools(
     let latex_bin = resolve_executable(pdflatex, "pdflatex");
 
     // Probe independently so a slow Sage startup does not delay the other checks.
-    let sage_task = thread::spawn(move || check(&sage_bin));
-    let python_task = thread::spawn(move || check(&python_bin));
-    let lean_task = thread::spawn(move || check(&lean_bin));
-    let latex_task = thread::spawn(move || check(&latex_bin));
+    let sage_task = {
+        let bin = sage_bin.clone();
+        thread::spawn(move || check(&bin))
+    };
+    let python_task = {
+        let bin = python_bin.clone();
+        thread::spawn(move || check(&bin))
+    };
+    let lean_task = {
+        let bin = lean_bin.clone();
+        thread::spawn(move || check(&bin))
+    };
+    let latex_task = {
+        let bin = latex_bin.clone();
+        thread::spawn(move || check(&bin))
+    };
+
+    let (sage_ok, sage_version) = sage_task.join().unwrap_or((false, String::new()));
+    let (python_ok, python_version) = python_task.join().unwrap_or((false, String::new()));
+    let (lean_ok, lean_version) = lean_task.join().unwrap_or((false, String::new()));
+    let (latex_ok, latex_version) = latex_task.join().unwrap_or((false, String::new()));
 
     serde_json::json!({
-        "sage": sage_task.join().unwrap_or(false),
-        "python": python_task.join().unwrap_or(false),
-        "lean": lean_task.join().unwrap_or(false),
+        "sage": sage_ok,
+        "python": python_ok,
+        "lean": lean_ok,
         "mathlib": mathlib,
-        "pdflatex": latex_task.join().unwrap_or(false),
+        "pdflatex": latex_ok,
+        "paths": {
+            "sage": sage_bin,
+            "python": python_bin,
+            "lean": lean_bin,
+            "pdflatex": latex_bin,
+        },
+        "versions": {
+            "sage": sage_version,
+            "python": python_version,
+            "lean": lean_version,
+            "pdflatex": latex_version,
+        },
     })
 }
 
@@ -418,7 +1111,31 @@ fn read_document(path: String) -> Result<String, String> {
 
 #[tauri::command]
 fn write_document(path: String, contents: String) -> Result<(), String> {
-    std::fs::write(&path, contents).map_err(|error| format!("Could not write {path}: {error}"))
+    let target = PathBuf::from(&path);
+    let parent = target.parent().unwrap_or_else(|| std::path::Path::new("."));
+    let temp = parent.join(format!(
+        ".{}.tau-save",
+        target
+            .file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or("notebook")
+    ));
+    std::fs::write(&temp, contents).map_err(|error| format!("Could not write {path}: {error}"))?;
+    match std::fs::rename(&temp, &target) {
+        Ok(()) => Ok(()),
+        Err(error) => {
+            // Windows cannot rename over an existing file.
+            let retried = target.exists()
+                && std::fs::remove_file(&target).is_ok()
+                && std::fs::rename(&temp, &target).is_ok();
+            if retried {
+                Ok(())
+            } else {
+                let _ = std::fs::remove_file(&temp);
+                Err(format!("Could not write {path}: {error}"))
+            }
+        }
+    }
 }
 
 #[tauri::command]
@@ -448,7 +1165,7 @@ fn open_path(path: String) -> Result<(), String> {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
+    let app = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .invoke_handler(tauri::generate_handler![
             run_sage,
@@ -456,13 +1173,20 @@ pub fn run() {
             run_lean,
             compile_latex,
             cancel_run,
+            reset_kernels,
             check_tools,
             read_document,
             write_document,
             open_path
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running Tau");
+        .build(tauri::generate_context!())
+        .expect("error while building Tau");
+
+    app.run(|_, event| {
+        if let tauri::RunEvent::Exit = event {
+            reset_kernels();
+        }
+    });
 }
 
 #[cfg(test)]
@@ -488,6 +1212,105 @@ mod tests {
     }
 
     #[test]
+    fn search_path_adds_common_tool_dirs_without_duplicates() {
+        let dirs: Vec<PathBuf> = std::env::split_paths(&search_path()).collect();
+        assert!(dirs.contains(&PathBuf::from("/usr/local/bin")));
+        assert!(dirs.contains(&PathBuf::from("/opt/homebrew/bin")));
+        let mut unique = dirs.clone();
+        unique.sort();
+        unique.dedup();
+        assert_eq!(unique.len(), dirs.len());
+    }
+
+    #[cfg(unix)]
+    fn python_available() -> bool {
+        Command::new("python3")
+            .arg("--version")
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .map(|status| status.success())
+            .unwrap_or(false)
+    }
+
+    #[cfg(unix)]
+    fn stop_test_kernel(key: &str) {
+        if let Ok(mut kernels) = KERNELS.lock() {
+            if let Some((_, child)) = kernels.remove(key) {
+                if let Ok(mut child) = child.lock() {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                }
+            }
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn kernel_keeps_definitions_between_runs() {
+        if !python_available() {
+            return;
+        }
+        let key = format!("test-continuity-{}", std::process::id());
+        let first = run_in_kernel(
+            &key,
+            "python",
+            "python3",
+            "x = 41\ndef double(value):\n    return value * 2",
+            Duration::from_secs(10),
+            RunContext {
+                run_id: None,
+                app: None,
+                restricted: None,
+            },
+        )
+        .expect("first run should start the session");
+        assert!(first.success, "{}", first.stderr);
+
+        let second = run_in_kernel(
+            &key,
+            "python",
+            "python3",
+            "print(double(x) + 0)",
+            Duration::from_secs(10),
+            RunContext {
+                run_id: None,
+                app: None,
+                restricted: None,
+            },
+        )
+        .expect("second run should reuse the session");
+        assert!(second.success, "{}", second.stderr);
+        assert_eq!(second.stdout.trim(), "82");
+        stop_test_kernel(&key);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn kernel_timeout_restarts_the_session() {
+        if !python_available() {
+            return;
+        }
+        let key = format!("test-timeout-{}", std::process::id());
+        let result = run_in_kernel(
+            &key,
+            "python",
+            "python3",
+            "import time\ntime.sleep(30)",
+            Duration::from_secs(1),
+            RunContext {
+                run_id: None,
+                app: None,
+                restricted: None,
+            },
+        )
+        .expect("timeout should still return a result");
+        assert!(result.timed_out);
+        assert!(!result.success);
+        stop_test_kernel(&key);
+    }
+
+    #[test]
     fn mathlib_detection_requires_a_project_with_mathlib() {
         assert!(!mathlib_available(None));
         assert!(!mathlib_available(Some("")));
@@ -503,13 +1326,39 @@ mod tests {
         assert!(mathlib_available(Some(&path)));
     }
 
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn restricted_mode_wraps_commands_in_sandbox_exec() {
+        let mut command = Command::new("/bin/echo");
+        command.arg("hello");
+        apply_sandbox(&mut command, Some(true));
+        assert_eq!(
+            command.get_program(),
+            std::ffi::OsStr::new("/usr/bin/sandbox-exec")
+        );
+        let args: Vec<String> = command
+            .get_args()
+            .map(|arg| arg.to_string_lossy().into_owned())
+            .collect();
+        assert!(args.iter().any(|arg| arg.contains("deny network")));
+        assert!(args.iter().any(|arg| arg == "/bin/echo"));
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn unrestricted_mode_leaves_commands_alone() {
+        let mut command = Command::new("/bin/echo");
+        apply_sandbox(&mut command, None);
+        assert_eq!(command.get_program(), std::ffi::OsStr::new("/bin/echo"));
+    }
+
     #[cfg(unix)]
     #[test]
     fn captures_stdout_and_success() {
         let mut command = Command::new("/bin/echo");
         command.arg("hello tau");
         let result =
-            run_command(command, Duration::from_secs(5), None).expect("command should run");
+            run_command(command, Duration::from_secs(5), None, None).expect("command should run");
         assert!(result.success);
         assert!(!result.timed_out);
         assert_eq!(result.stdout.trim(), "hello tau");
@@ -521,8 +1370,8 @@ mod tests {
         let mut command = Command::new("/bin/sleep");
         command.arg("30");
         let started = Instant::now();
-        let result =
-            run_command(command, Duration::from_millis(150), None).expect("command should run");
+        let result = run_command(command, Duration::from_millis(150), None, None)
+            .expect("command should run");
         assert!(!result.success);
         assert!(result.timed_out);
         assert!(started.elapsed() < Duration::from_secs(3));
@@ -536,7 +1385,7 @@ mod tests {
         let handle = thread::spawn(move || {
             let mut command = Command::new("/bin/sleep");
             command.arg("30");
-            run_command(command, Duration::from_secs(30), Some(run_id))
+            run_command(command, Duration::from_secs(30), Some(run_id), None)
         });
         thread::sleep(Duration::from_millis(300));
         assert!(cancel_run("tau-test-cancel".to_string()));

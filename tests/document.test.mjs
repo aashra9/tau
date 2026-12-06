@@ -1,0 +1,92 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  EXAMPLE_DOCUMENT,
+  createBlankDocument,
+  cloneExampleDocument,
+  documentFilename,
+  ensureExtension,
+  isFreshNotebook,
+  parseDocument,
+} from '../src/lib/document.ts';
+
+test('a blank notebook has one empty Markdown cell and the default title', () => {
+  const doc = createBlankDocument();
+  assert.equal(doc.format, 'tau');
+  assert.equal(doc.version, 1);
+  assert.equal(doc.cells.length, 1);
+  assert.equal(doc.cells[0].kind, 'markdown');
+  assert.equal(doc.cells[0].source, '');
+  assert.ok(doc.title.length > 0);
+  assert.equal(isFreshNotebook(doc), true);
+});
+
+test('a notebook stops being fresh once anything is written or run', () => {
+  assert.equal(isFreshNotebook({ ...createBlankDocument(), cells: [] }), false);
+  const written = createBlankDocument();
+  written.cells[0].source = 'hello';
+  assert.equal(isFreshNotebook(written), false);
+
+  const ran = createBlankDocument();
+  ran.cells[0].output = 'result';
+  assert.equal(isFreshNotebook(ran), false);
+
+  const whitespace = createBlankDocument();
+  whitespace.cells[0].source = '   \n';
+  assert.equal(isFreshNotebook(whitespace), true);
+});
+
+test('the example notebook clones deeply', () => {
+  const clone = cloneExampleDocument();
+  assert.notEqual(clone.cells, EXAMPLE_DOCUMENT.cells);
+  assert.notEqual(clone.cells[0], EXAMPLE_DOCUMENT.cells[0]);
+  clone.cells[0].source = 'changed';
+  assert.notEqual(EXAMPLE_DOCUMENT.cells[0].source, 'changed');
+});
+
+test('parsing rejects foreign and unsupported files', () => {
+  assert.throws(() => parseDocument('not json'), /valid JSON/);
+  assert.throws(() => parseDocument('[]'), /not a Tau document/);
+  assert.throws(() => parseDocument('{"format":"other"}'), /not a Tau document/);
+  assert.throws(
+    () => parseDocument('{"format":"tau","version":2,"cells":[]}'),
+    /Unsupported Tau version/,
+  );
+});
+
+test('parsing repairs ids, kinds, sources, layouts, and the title', () => {
+  const doc = parseDocument(
+    JSON.stringify({
+      format: 'tau',
+      cells: [
+        { id: 'x', kind: 'python', source: 'print(1)', layout: 'side-by-side' },
+        { id: 'x', kind: 'nonsense', source: 42, layout: 'diagonal' },
+        { kind: 'lean' },
+      ],
+    }),
+  );
+  assert.equal(doc.title, 'Untitled mathematical research');
+  assert.equal(doc.cells.length, 3);
+  assert.equal(doc.cells[0].id, 'x');
+  assert.equal(new Set(doc.cells.map((cell) => cell.id)).size, 3);
+  assert.equal(doc.cells[0].layout, 'side-by-side');
+  assert.equal(doc.cells[1].kind, 'markdown');
+  assert.equal(doc.cells[1].source, '');
+  assert.equal(doc.cells[1].layout, undefined);
+  assert.equal(doc.cells[2].kind, 'lean');
+});
+
+test('parsing an empty cell list adds a blank cell', () => {
+  const doc = parseDocument('{"format":"tau","title":"Named","cells":[]}');
+  assert.equal(doc.title, 'Named');
+  assert.equal(doc.cells.length, 1);
+  assert.equal(doc.cells[0].kind, 'markdown');
+});
+
+test('filenames are slugged and extensions are only added when missing', () => {
+  assert.equal(documentFilename('Untitled mathematical research', 'tau'), 'Untitled-mathematical-research.tau');
+  assert.equal(documentFilename('  ', 'md'), 'untitled.md');
+  assert.equal(ensureExtension('/notes/algebra.tau', 'tau'), '/notes/algebra.tau');
+  assert.equal(ensureExtension('/notes/algebra', 'tau'), '/notes/algebra.tau');
+  assert.equal(ensureExtension('/notes/my.folder/algebra', 'md'), '/notes/my.folder/algebra.md');
+});

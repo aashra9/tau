@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
+import { listen } from '@tauri-apps/api/event';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { open as openDialog, save as saveDialog } from '@tauri-apps/plugin-dialog';
 import {
@@ -11,6 +12,7 @@ import {
   FileDown,
   FilePlus2,
   FileUp,
+  History,
   Keyboard,
   Loader2,
   Moon,
@@ -18,7 +20,9 @@ import {
   PanelLeftOpen,
   Play,
   Plus,
+  Printer,
   Redo2,
+  RotateCcw,
   Rows3,
   Search,
   Settings2,
@@ -37,6 +41,8 @@ import { SettingsModal, type SettingsTab } from './components/SettingsModal';
 import { ShortcutCheatSheet } from './components/ShortcutCheatSheet';
 import { ToastStack, type Toast } from './components/ToastStack';
 import { loadPreference, savePreference } from './lib/preferences';
+import { useTheme } from './hooks/useTheme';
+import { useAutoSave } from './hooks/useAutoSave';
 import {
   CELL_LABELS,
   DEFAULT_SETTINGS,
@@ -54,11 +60,25 @@ import {
 } from './lib/document';
 import { buildSearchMatches, type SearchMatch } from './lib/search';
 import { STORAGE_KEYS } from './lib/storageKeys';
+import { mergeLeanSources, remapLeanOutput } from './lib/leanContext';
+import {
+  addRecentDocument,
+  loadRecentDocuments,
+  removeRecentDocument,
+  saveRecentDocuments,
+  type RecentDocument,
+} from './lib/recentDocs';
+import {
+  cellRunMark,
+  changedCellIds,
+  isRunnableCell,
+  runMarkLabel,
+  staleCellIds,
+} from './lib/runState';
 import { wrapLatexDocument } from './lib/latex';
-import { documentToMarkdown } from './lib/exportMarkdown';
+import { documentToMarkdown, type MarkdownExportOptions } from './lib/exportMarkdown';
 import { STARTER_TEMPLATES, type StarterTemplate } from './lib/templates';
 import { clearDraft, loadDraft, saveDraft, type Draft } from './lib/draft';
-import { applyTheme, loadTheme, saveTheme, type Theme } from './lib/theme';
 import type {
   Cell,
   CellKind,
@@ -96,15 +116,17 @@ function baseName(path: string): string {
   return path.split(/[\\/]/).pop() || path;
 }
 
-function isRunnableCell(cell: Cell): boolean {
-  return cell.kind === 'sage' || cell.kind === 'python' || cell.kind === 'lean';
-}
-
 export default function App() {
   const [doc, setDoc] = useState<TauDocument>(createBlankDocument);
   const [busyCells, setBusyCells] = useState<ReadonlySet<string>>(() => new Set());
   const [docBusy, setDocBusy] = useState(false);
   const [dirty, setDirty] = useState(false);
+  const [trusted, setTrusted] = useState(true);
+  const trustedRef = useRef(true);
+  const setTrust = useCallback((value: boolean) => {
+    trustedRef.current = value;
+    setTrusted(value);
+  }, []);
   const [filePath, setFilePath] = useState('');
   const [pdfPath, setPdfPath] = useState('');
   const [notice, setNotice] = useState<Notice>({
@@ -124,6 +146,9 @@ export default function App() {
   const [addCellIndex, setAddCellIndex] = useState<number | null>(null);
   const [draggingId, setDraggingId] = useState<string | null>(null);
   const [pendingDraft, setPendingDraft] = useState<Draft | null>(loadDraft);
+  const [recentDocs, setRecentDocs] = useState<RecentDocument[]>(loadRecentDocuments);
+  const [runSources, setRunSources] = useState<Record<string, string>>({});
+  const runSourcesRef = useRef<Record<string, string>>({});
   const [historyStats, setHistoryStats] = useState({ past: 0, future: 0 });
   const [runningAll, setRunningAll] = useState(false);
   const [commandOpen, setCommandOpen] = useState(false);
@@ -133,6 +158,9 @@ export default function App() {
   const [searchFlashId, setSearchFlashId] = useState<string | null>(null);
   const [searchFocusToken, setSearchFocusToken] = useState(0);
   const [savedFlash, setSavedFlash] = useState(false);
+  const [autoSave, setAutoSave] = useState(() =>
+    loadPreference<boolean>(STORAGE_KEYS.autoSave, false),
+  );
   const [firstRunDismissed, setFirstRunDismissed] = useState(() =>
     loadPreference(STORAGE_KEYS.firstRunHint, false),
   );
@@ -164,7 +192,7 @@ export default function App() {
     (ConfirmOptions & { resolve: (value: boolean) => void }) | null
   >(null);
   const [settings, setSettings] = useState<RuntimeSettings>(loadSettings);
-  const [theme, setTheme] = useState<Theme>(loadTheme);
+  const [theme, setTheme] = useTheme();
   const fileInputRef = useRef<HTMLInputElement>(null);
   const editorsRef = useRef(new Map<string, HTMLTextAreaElement>());
   const cardRefs = useRef(new Map<string, HTMLElement>());
@@ -177,6 +205,7 @@ export default function App() {
   });
   const focusedCellRef = useRef<string | null>(null);
   const runIdsRef = useRef(new Map<string, string>());
+  const sessionRef = useRef(uid());
   const runningAllRef = useRef(false);
   const runAllCancelledRef = useRef(false);
   const wasDirtyRef = useRef(false);
@@ -196,6 +225,22 @@ export default function App() {
       const next = {
         ...previous,
         cells: previous.cells.map((cell) => (cell.id === id ? { ...cell, ...patch } : cell)),
+      };
+      docRef.current = next;
+      return next;
+    });
+  }, []);
+
+  /** Append streamed output, replacing the initial running placeholder. */
+  const appendStreamOutput = useCallback((id: string, chunk: string) => {
+    setDoc((previous) => {
+      const next = {
+        ...previous,
+        cells: previous.cells.map((cell) => {
+          if (cell.id !== id) return cell;
+          const current = cell.output === 'Running locally…' ? '' : (cell.output ?? '');
+          return { ...cell, output: `${current}${chunk}`.slice(-2_000_000) };
+        }),
       };
       docRef.current = next;
       return next;
@@ -343,11 +388,6 @@ export default function App() {
   }, [settings]);
 
   useEffect(() => {
-    applyTheme(theme);
-    saveTheme(theme);
-  }, [theme]);
-
-  useEffect(() => {
     savePreference(STORAGE_KEYS.sidebarCollapsed, sidebarCollapsed);
   }, [sidebarCollapsed]);
   useEffect(() => {
@@ -458,27 +498,98 @@ export default function App() {
     return () => window.clearTimeout(timer);
   }, [doc, filePath, dirty]);
 
+  // Optional autosave to the notebook file itself (atomic write on the Rust side).
+  const handleAutoSaved = useCallback(() => {
+    setDirty(false);
+    flashSaved();
+  }, [flashSaved]);
+  const handleAutoSaveError = useCallback((message: string) => {
+    setNotice({ message: `Autosave failed: ${message}`, tone: 'error' });
+  }, []);
+  useAutoSave({
+    enabled: autoSave,
+    available: IN_TAURI,
+    path: filePath,
+    dirty,
+    busy: docBusy,
+    document: doc,
+    onSaved: handleAutoSaved,
+    onError: handleAutoSaveError,
+  });
+
+  const rememberRecent = useCallback((path: string, title: string) => {
+    if (!path) return;
+    setRecentDocs((current) => {
+      const next = addRecentDocument(current, { path, title, openedAt: Date.now() });
+      saveRecentDocuments(next);
+      return next;
+    });
+  }, []);
+
+  const forgetRecent = useCallback((path: string) => {
+    setRecentDocs((current) => {
+      const next = removeRecentDocument(current, path);
+      saveRecentDocuments(next);
+      return next;
+    });
+  }, []);
+
+  const markRunSource = useCallback((id: string, source: string) => {
+    runSourcesRef.current = { ...runSourcesRef.current, [id]: source };
+    setRunSources(runSourcesRef.current);
+  }, []);
+
   const runCell = useCallback(
     async (cell: Cell) => {
       if (cell.kind !== 'sage' && cell.kind !== 'python' && cell.kind !== 'lean') return;
       if (busyRef.current.has(cell.id)) return;
+      if (!trustedRef.current) {
+        setNotice({
+          message: 'This notebook is untrusted. Choose “Trust notebook” before running code.',
+          tone: 'error',
+        });
+        return;
+      }
       const id = cell.id;
       const runId = uid();
       runIdsRef.current.set(id, runId);
       const startedAt = performance.now();
       beginBusy(id);
-      patchCell(id, { status: 'running', output: 'Running locally…', elapsedMs: undefined });
+      patchCell(id, {
+        status: 'running',
+        output: 'Running locally…',
+        elapsedMs: undefined,
+        fromPreviousSession: false,
+      });
       cardRefs.current.get(id)?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
       setNotice({ message: 'Running cell locally…', tone: 'info' });
 
+      let streaming = true;
+      let unlistenStream: (() => void) | undefined;
       try {
         let result: RunResult;
+        let leanContext: { included: number; truncated: boolean } | null = null;
+        if (IN_TAURI) {
+          try {
+            unlistenStream = await listen<{ runId: string; stream: string; text: string }>(
+              'tau-run-output',
+              (event) => {
+                if (!streaming || event.payload.runId !== runId) return;
+                appendStreamOutput(id, event.payload.text);
+              },
+            );
+          } catch {
+            // Streaming is best-effort; the final output still arrives.
+          }
+        }
         if (cell.kind === 'sage') {
           result = await invoke<RunResult>('run_sage', {
             code: cell.source,
             executable: settings.sagePath,
             timeoutSecs: settings.timeoutSecs,
             runId,
+            session: sessionRef.current,
+            restricted: settings.restrictedNetwork,
           });
         } else if (cell.kind === 'python') {
           result = await invoke<RunResult>('run_python', {
@@ -486,46 +597,84 @@ export default function App() {
             executable: settings.pythonPath,
             timeoutSecs: settings.timeoutSecs,
             runId,
+            session: sessionRef.current,
+            restricted: settings.restrictedNetwork,
           });
         } else {
+          const cells = docRef.current.cells;
+          const position = cells.findIndex((entry) => entry.id === cell.id);
+          const previous: string[] = [];
+          let contextTruncated = false;
+          for (const entry of cells.slice(0, Math.max(position, 0))) {
+            if (entry.kind !== 'lean' || !entry.source.trim()) continue;
+            const usable =
+              entry.status === 'ok' && runSourcesRef.current[entry.id] === entry.source;
+            if (!usable) {
+              contextTruncated = true;
+              break;
+            }
+            previous.push(entry.source);
+          }
+          const merged = mergeLeanSources(previous, cell.source);
+          if (merged.included > 0 || contextTruncated) {
+            leanContext = { included: merged.included, truncated: contextTruncated };
+          }
           result = await invoke<RunResult>('run_lean', {
-            code: cell.source,
+            code: merged.code,
             executable: settings.leanPath,
             projectDir: settings.leanProject || null,
             timeoutSecs: settings.timeoutSecs,
             runId,
+            restricted: settings.restrictedNetwork,
           });
+          result = {
+            ...result,
+            stdout: remapLeanOutput(result.stdout, merged.offset),
+            stderr: remapLeanOutput(result.stderr, merged.offset),
+          };
         }
 
         const elapsedMs = Math.round(performance.now() - startedAt);
+        streaming = false;
         patchCell(id, {
           output: selectResultOutput(result),
           status: result.cancelled ? undefined : result.success ? 'ok' : 'error',
           elapsedMs,
         });
+        if (!result.cancelled) {
+          markRunSource(id, cell.source);
+        }
         setNotice({
           message: result.cancelled
             ? 'Execution cancelled'
             : result.timed_out
               ? `Execution stopped after ${settings.timeoutSecs}s`
               : result.success
-                ? 'Execution completed'
+                ? leanContext
+                  ? `Lean compiled with ${leanContext.included} earlier ${
+                      leanContext.included === 1 ? 'cell' : 'cells'
+                    } as context${leanContext.truncated ? ' (stopped at an earlier changed cell)' : ''}`
+                  : 'Execution completed'
                 : 'Execution returned an error',
           tone: result.success ? 'success' : result.cancelled ? 'info' : 'error',
         });
       } catch (error) {
+        streaming = false;
         patchCell(id, {
           output: String(error),
           status: 'error',
           elapsedMs: Math.round(performance.now() - startedAt),
         });
+        markRunSource(id, cell.source);
         setNotice({ message: 'Execution failed — check runtime settings', tone: 'error' });
       } finally {
+        streaming = false;
+        unlistenStream?.();
         runIdsRef.current.delete(id);
         endBusy(id);
       }
     },
-    [beginBusy, endBusy, patchCell, settings],
+    [appendStreamOutput, beginBusy, endBusy, markRunSource, patchCell, settings],
   );
 
   const cancelCell = useCallback(async (cell: Cell) => {
@@ -569,6 +718,23 @@ export default function App() {
     void runSequence(targets, `Running ${targets.length} cells in order…`);
   }, [runSequence]);
 
+  const runChanged = useCallback(() => {
+    const targets = docRef.current.cells.filter(
+      (cell) =>
+        isRunnableCell(cell) &&
+        runSources[cell.id] !== undefined &&
+        runSources[cell.id] !== cell.source,
+    );
+    if (targets.length === 0) {
+      setNotice({ message: 'No changed cells to run', tone: 'info' });
+      return;
+    }
+    void runSequence(
+      targets,
+      `Running ${targets.length} changed ${targets.length === 1 ? 'cell' : 'cells'}…`,
+    );
+  }, [runSequence, runSources]);
+
   const runFromHere = useCallback(
     (id: string) => {
       const cells = docRef.current.cells;
@@ -608,6 +774,13 @@ export default function App() {
   const compileCell = useCallback(
     async (cell: Cell) => {
       if (cell.kind !== 'latex' || busyRef.current.has(cell.id)) return;
+      if (!trustedRef.current) {
+        setNotice({
+          message: 'This notebook is untrusted. Choose “Trust notebook” before compiling.',
+          tone: 'error',
+        });
+        return;
+      }
       const id = cell.id;
       const runId = uid();
       runIdsRef.current.set(id, runId);
@@ -619,6 +792,7 @@ export default function App() {
           source: wrapLatexDocument(cell.source),
           engine: settings.latexPath,
           timeoutSecs: settings.timeoutSecs,
+          restricted: settings.restrictedNetwork,
           runId,
         });
         patchCell(id, {
@@ -665,6 +839,7 @@ export default function App() {
         source: wrapLatexDocument(body),
         engine: settings.latexPath,
         timeoutSecs: settings.timeoutSecs,
+        restricted: settings.restrictedNetwork,
       });
       patchCell(targetId, {
         output: selectResultOutput(result),
@@ -713,6 +888,39 @@ export default function App() {
     }
   }, [doc.cells, doc.title]);
 
+  const exportMarkdown = useCallback(async (options: MarkdownExportOptions = {}) => {
+    const contents = documentToMarkdown(doc, options);
+    const filename = documentFilename(doc.title, 'md');
+
+    if (!IN_TAURI) {
+      downloadFile(filename, contents, 'text/markdown');
+      setNotice({ message: 'Exported Markdown', tone: 'success' });
+      return;
+    }
+
+    try {
+      const path = await saveDialog({
+        title: options.includeMeta
+          ? 'Export run log as Markdown'
+          : 'Export notebook as Markdown',
+        defaultPath: filename,
+        filters: [{ name: 'Markdown', extensions: ['md'] }],
+      });
+      if (!path) return;
+      const target = ensureExtension(path, 'md');
+      await invoke('write_document', { path: target, contents });
+      setNotice({ message: `Exported to ${target}`, tone: 'success' });
+    } catch (error) {
+      setNotice({ message: `Could not export Markdown: ${error}`, tone: 'error' });
+    }
+  }, [doc]);
+
+  const printNotebook = useCallback(() => {
+    setNotice({ message: 'Opening the print dialog…', tone: 'info' });
+    // Let the notice paint before the blocking native print sheet opens.
+    window.setTimeout(() => window.print(), 60);
+  }, []);
+
   const saveDocument = useCallback(async () => {
     const contents = JSON.stringify(serializeDocument(doc), null, 2);
     const filename = documentFilename(doc.title, 'tau');
@@ -723,13 +931,13 @@ export default function App() {
       clearDraft();
       setPendingDraft(null);
       flashSaved();
-      setNotice({ message: 'Document saved', tone: 'success' });
+      setNotice({ message: 'Notebook saved', tone: 'success' });
       return;
     }
 
     try {
       const path = await saveDialog({
-        title: 'Save Tau document',
+        title: 'Save notebook',
         defaultPath: filePath || filename,
         filters: [{ name: 'Tau document', extensions: ['tau', 'json'] }],
       });
@@ -737,15 +945,16 @@ export default function App() {
       const target = ensureExtension(path, 'tau');
       await invoke('write_document', { path: target, contents });
       setFilePath(target);
+      rememberRecent(target, doc.title);
       setDirty(false);
       clearDraft();
       setPendingDraft(null);
       flashSaved();
       setNotice({ message: `Saved to ${target}`, tone: 'success' });
     } catch (error) {
-      setNotice({ message: `Could not save document: ${error}`, tone: 'error' });
+      setNotice({ message: `Could not save notebook: ${error}`, tone: 'error' });
     }
-  }, [doc, filePath, flashSaved]);
+  }, [doc, filePath, flashSaved, rememberRecent]);
 
   const restoreDraft = useCallback(() => {
     if (!pendingDraft) return;
@@ -757,8 +966,14 @@ export default function App() {
     historyRef.current = { past: [], future: [] };
     syncHistory();
     setPendingDraft(null);
+    setTrust(
+      !pendingDraft.filePath ||
+        !pendingDraft.doc.cells.some(
+          (cell) => cell.kind === 'sage' || cell.kind === 'python' || cell.kind === 'lean',
+        ),
+    );
     setNotice({ message: 'Unsaved draft restored', tone: 'success' });
-  }, [pendingDraft, syncHistory]);
+  }, [pendingDraft, setTrust, syncHistory]);
 
   const discardDraft = useCallback(() => {
     clearDraft();
@@ -769,6 +984,10 @@ export default function App() {
   const resetTransientState = useCallback(() => {
     setPdfPath('');
     setCollapsedCells([]);
+    runSourcesRef.current = {};
+    setRunSources({});
+    sessionRef.current = uid();
+    if (IN_TAURI) void invoke('reset_kernels');
     clearDraft();
     setPendingDraft(null);
     historyRef.current = { past: [], future: [] };
@@ -798,9 +1017,10 @@ export default function App() {
     setDoc(createBlankDocument());
     setDirty(false);
     setFilePath('');
+    setTrust(true);
     resetTransientState();
     setNotice({ message: 'New notebook created', tone: 'success' });
-  }, [askConfirm, dirty, resetTransientState]);
+  }, [askConfirm, dirty, resetTransientState, setTrust]);
 
   const loadExample = useCallback(async () => {
     if (
@@ -817,32 +1037,85 @@ export default function App() {
     setDoc(cloneExampleDocument());
     setDirty(false);
     setFilePath('');
+    setTrust(true);
     resetTransientState();
     setNotice({ message: 'Example notebook loaded', tone: 'info' });
-  }, [askConfirm, dirty, resetTransientState]);
+  }, [askConfirm, dirty, resetTransientState, setTrust]);
 
   const loadDocument = useCallback((text: string, sourcePath = '') => {
     try {
       const parsed = parseDocument(text);
+      parsed.cells = parsed.cells.map((cell) =>
+        cell.output ? { ...cell, fromPreviousSession: true } : cell,
+      );
       setDoc(parsed);
       setDirty(false);
       setFilePath(sourcePath);
+      setTrust(
+        !sourcePath ||
+          !parsed.cells.some(
+            (cell) => cell.kind === 'sage' || cell.kind === 'python' || cell.kind === 'lean',
+          ),
+      );
+      rememberRecent(sourcePath, parsed.title);
       resetTransientState();
-      setNotice({ message: 'Document opened', tone: 'success' });
+      const missing: string[] = [];
+      if (parsed.cells.some((cell) => cell.kind === 'sage') && !tools.sage) missing.push('SageMath');
+      if (parsed.cells.some((cell) => cell.kind === 'python') && !tools.python) missing.push('Python');
+      if (parsed.cells.some((cell) => cell.kind === 'lean') && !tools.lean) missing.push('Lean');
+      if (parsed.cells.some((cell) => cell.kind === 'latex') && !tools.pdflatex)
+        missing.push('LaTeX');
+      setNotice(
+        missing.length > 0
+          ? {
+              message: `Notebook opened, but ${missing.join(', ')} ${
+                missing.length === 1 ? 'is' : 'are'
+              } not detected — set paths in Settings`,
+              tone: 'info',
+            }
+          : { message: 'Notebook opened', tone: 'success' },
+      );
     } catch (error) {
       setNotice({
         message: `Could not open file: ${(error as Error).message}`,
         tone: 'error',
       });
     }
-  }, [resetTransientState]);
+  }, [rememberRecent, resetTransientState, setTrust, tools]);
+
+  const openRecent = useCallback(
+    async (entry: RecentDocument) => {
+      if (
+        dirty &&
+        !(await askConfirm({
+          title: 'Discard unsaved changes?',
+          message: 'Open a recent notebook and discard the current unsaved changes?',
+          confirmLabel: 'Discard',
+          danger: true,
+        }))
+      ) {
+        return;
+      }
+      try {
+        const text = await invoke<string>('read_document', { path: entry.path });
+        loadDocument(text, entry.path);
+      } catch (error) {
+        forgetRecent(entry.path);
+        setNotice({
+          message: `Could not open “${entry.title}” — removed it from recent notebooks. ${error}`,
+          tone: 'error',
+        });
+      }
+    },
+    [askConfirm, dirty, forgetRecent, loadDocument],
+  );
 
   const openDocument = useCallback(async () => {
     if (
       dirty &&
       !(await askConfirm({
         title: 'Discard unsaved changes?',
-        message: 'Open another document and discard the current unsaved changes?',
+        message: 'Open another notebook and discard the current unsaved changes?',
         confirmLabel: 'Discard',
         danger: true,
       }))
@@ -856,7 +1129,7 @@ export default function App() {
 
     try {
       const selection = await openDialog({
-        title: 'Open Tau document',
+        title: 'Open notebook',
         multiple: false,
         filters: [{ name: 'Tau document', extensions: ['tau', 'json'] }],
       });
@@ -976,6 +1249,7 @@ export default function App() {
 
   const changeCellKind = useCallback(
     (id: string, kind: CellKind) => {
+      savePreference(STORAGE_KEYS.lastCellKind, kind);
       commitDoc((previous) => ({
         ...previous,
         cells: previous.cells.map((cell) =>
@@ -1101,6 +1375,20 @@ export default function App() {
     }
   }, []);
 
+  const restartSession = useCallback(async () => {
+    if (!IN_TAURI) {
+      setNotice({ message: 'Code sessions are only available in the desktop app', tone: 'info' });
+      return;
+    }
+    try {
+      await invoke('reset_kernels');
+      sessionRef.current = uid();
+      setNotice({ message: 'Code session restarted', tone: 'info' });
+    } catch (error) {
+      setNotice({ message: `Could not restart the code session: ${error}`, tone: 'error' });
+    }
+  }, []);
+
   const recheckTools = useCallback(async () => {
     if (!IN_TAURI) return;
     try {
@@ -1216,6 +1504,24 @@ export default function App() {
         target instanceof HTMLInputElement ||
         target?.isContentEditable === true;
 
+      if (
+        event.key === 'Enter' &&
+        event.shiftKey &&
+        !event.metaKey &&
+        !event.ctrlKey &&
+        !event.altKey &&
+        !typing
+      ) {
+        const id = focusedCellRef.current ?? activeCellId;
+        const cell = id ? docRef.current.cells.find((entry) => entry.id === id) : undefined;
+        if (cell && (isRunnableCell(cell) || cell.kind === 'latex')) {
+          event.preventDefault();
+          if (cell.kind === 'latex') void compileCell(cell);
+          else void runCell(cell);
+          return;
+        }
+      }
+
       if (event.key === '?' && !typing && !event.metaKey && !event.ctrlKey && !event.altKey) {
         event.preventDefault();
         setShowShortcuts((open) => !open);
@@ -1236,6 +1542,9 @@ export default function App() {
       } else if (event.key.toLowerCase() === 'g' && searchOpen) {
         event.preventDefault();
         stepSearch(event.shiftKey ? -1 : 1);
+      } else if (event.key.toLowerCase() === 'p') {
+        event.preventDefault();
+        printNotebook();
       } else if (event.key.toLowerCase() === 's') {
         event.preventDefault();
         void saveDocument();
@@ -1269,12 +1578,16 @@ export default function App() {
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [
+    activeCellId,
     commandOpen,
+    compileCell,
     duplicateCell,
     focusSibling,
     moveCellBy,
     openDocument,
+    printNotebook,
     redo,
+    runCell,
     saveDocument,
     searchOpen,
     showAddCell,
@@ -1303,6 +1616,15 @@ export default function App() {
     });
   const noticeTone = notice.tone;
   const freshNotebook = isFreshNotebook(doc);
+  const changedIds = changedCellIds(doc.cells, runSources);
+  const staleIds = useMemo(
+    () => new Set(staleCellIds(doc.cells, runSources)),
+    [doc.cells, runSources],
+  );
+  const hasCodeCells = doc.cells.some((cell) => cell.kind === 'python' || cell.kind === 'sage');
+  const failedCell = doc.cells.find(
+    (cell) => cell.status === 'error' && !busyCells.has(cell.id),
+  );
 
   const commands: CommandAction[] = [
     {
@@ -1327,6 +1649,100 @@ export default function App() {
       run: () => void (runningAll ? stopAll() : runAll()),
     },
     {
+      id: 'run-from-here',
+      label: 'Run from here',
+      group: 'Notebook',
+      keywords: 'execute below cell and below',
+      icon: <Play size={13} />,
+      run: () => activeCellId && runFromHere(activeCellId),
+    },
+    {
+      id: 'run-above',
+      label: 'Run above',
+      group: 'Notebook',
+      keywords: 'execute previous cells',
+      icon: <Play size={13} />,
+      run: () => activeCellId && runAbove(activeCellId),
+    },
+    {
+      id: 'toggle-cell-layout',
+      label: 'Toggle cell layout',
+      group: 'View',
+      keywords: 'stack side by side columns output position',
+      icon: <Rows3 size={13} />,
+      run: () => {
+        if (!activeCellId) return;
+        const cell = doc.cells.find((entry) => entry.id === activeCellId);
+        if (!cell) return;
+        const current =
+          cell.layout ?? (defaultCellLayout === 'auto' ? 'stacked' : defaultCellLayout);
+        setCellLayout(activeCellId, current === 'stacked' ? 'side-by-side' : 'stacked');
+      },
+    },
+    {
+      id: 'restart-session',
+      label: 'Restart code session',
+      group: 'Notebook',
+      keywords: 'kernel memory python sage reset clear',
+      icon: <RotateCcw size={13} />,
+      run: () => void restartSession(),
+    },
+    {
+      id: 'toggle-autosave',
+      label: autoSave ? 'Disable autosave' : 'Enable autosave',
+      group: 'Document',
+      keywords: 'automatic save file persist',
+      icon: <Download size={13} />,
+      run: () => {
+        const next = !autoSave;
+        setAutoSave(next);
+        savePreference(STORAGE_KEYS.autoSave, next);
+        setNotice({
+          message: next ? 'Autosave enabled' : 'Autosave disabled',
+          tone: 'info',
+        });
+      },
+    },
+    {
+      id: 'copy-diagnostics',
+      label: 'Copy diagnostics',
+      group: 'Help',
+      keywords: 'debug report support version paths runtime',
+      icon: <ClipboardCopy size={13} />,
+      run: () => {
+        const runtime = (label: string, ready: boolean, path: string, version?: string) =>
+          `${label}: ${ready ? 'ready' : 'missing'}${version ? ` (${version})` : ''} · ${
+            path || 'PATH'
+          }`;
+        const text = [
+          'Tau diagnostics',
+          `Version: 0.1.0`,
+          `Desktop app: ${IN_TAURI ? 'yes' : 'no'}`,
+          `Platform: ${navigator.userAgent}`,
+          `Document: ${filePath || 'untitled'}`,
+          runtime('SageMath', tools.sage, settings.sagePath, tools.versions?.sage),
+          runtime('Python', tools.python, settings.pythonPath, tools.versions?.python),
+          runtime('Lean', tools.lean, settings.leanPath, tools.versions?.lean),
+          runtime('LaTeX', tools.pdflatex, settings.latexPath, tools.versions?.pdflatex),
+          `Mathlib project: ${tools.mathlib ? 'detected' : 'not detected'}`,
+          `Last notice: ${notice.message}`,
+        ].join('\n');
+        void copyText(text, 'Diagnostics copied');
+      },
+    },
+    ...(changedIds.length > 0
+      ? [
+          {
+            id: 'run-changed',
+            label: `Run ${changedIds.length} changed ${changedIds.length === 1 ? 'cell' : 'cells'}`,
+            group: 'Notebook',
+            keywords: 'stale rerun edited',
+            icon: <Play size={13} />,
+            run: runChanged,
+          },
+        ]
+      : []),
+    {
       id: 'find',
       label: 'Find in notebook',
       group: 'Notebook',
@@ -1347,7 +1763,7 @@ export default function App() {
     },
     {
       id: 'save',
-      label: 'Save document',
+      label: 'Save notebook',
       group: 'Document',
       hint: '⌘S',
       icon: <Download size={13} />,
@@ -1355,7 +1771,7 @@ export default function App() {
     },
     {
       id: 'open',
-      label: 'Open document',
+      label: 'Open notebook',
       group: 'Document',
       hint: '⌘O',
       icon: <FileUp size={13} />,
@@ -1385,18 +1801,45 @@ export default function App() {
       run: () =>
         void copyText(documentToMarkdown(doc), 'Notebook copied as Markdown'),
     },
+    {
+      id: 'export-markdown',
+      label: 'Export notebook as Markdown',
+      group: 'Document',
+      keywords: 'save md file download',
+      icon: <FileDown size={13} />,
+      run: () => void exportMarkdown(),
+    },
+    {
+      id: 'export-run-log',
+      label: 'Export run log as Markdown',
+      group: 'Document',
+      keywords: 'md output status elapsed report',
+      icon: <FileDown size={13} />,
+      run: () => void exportMarkdown({ includeMeta: true }),
+    },
+    {
+      id: 'print',
+      label: 'Print / Save as PDF',
+      group: 'Document',
+      hint: '⌘P',
+      keywords: 'paper pdf',
+      icon: <Printer size={13} />,
+      run: printNotebook,
+    },
     ...(hasLatex
       ? [
           {
             id: 'export-tex',
             label: 'Export LaTeX source',
             group: 'Document',
+            icon: <Download size={13} />,
             run: () => void exportTex(),
           },
           {
             id: 'compile-pdf',
             label: 'Compile PDF',
             group: 'Document',
+            icon: <FileDown size={13} />,
             run: () => void compileDocument(),
           },
         ]
@@ -1544,23 +1987,29 @@ export default function App() {
               />
             </div>
             <div className="outline-list">
-              {outlineCells.map(({ cell, index }) => (
-                <button
-                  key={cell.id}
-                  type="button"
-                  className={`outline-entry kind-${cell.kind}${activeCellId === cell.id ? ' active' : ''}`}
-                  title={cell.source.split('\n')[0]}
-                  onClick={() => goToCell(cell.id)}
-                >
-                  <span className={`kind-icon ${cell.kind}`}>
-                    <CellIcon kind={cell.kind} size={12} />
-                  </span>
-                  <span className="outline-label">
-                    {cell.source.trim().split('\n')[0] || CELL_LABELS[cell.kind]}
-                  </span>
-                  <small>#{index + 1}</small>
-                </button>
-              ))}
+              {outlineCells.map(({ cell, index }) => {
+                const mark = cellRunMark(cell, runSources[cell.id], busyCells.has(cell.id));
+                return (
+                  <button
+                    key={cell.id}
+                    type="button"
+                    className={`outline-entry kind-${cell.kind}${activeCellId === cell.id ? ' active' : ''}`}
+                    title={cell.source.split('\n')[0]}
+                    onClick={() => goToCell(cell.id)}
+                  >
+                    <span className={`kind-icon ${cell.kind}`}>
+                      <CellIcon kind={cell.kind} size={12} />
+                    </span>
+                    <span className="outline-label">
+                      {cell.source.trim().split('\n')[0] || CELL_LABELS[cell.kind]}
+                    </span>
+                    {mark !== 'idle' && (
+                      <i className={`outline-state ${mark}`} title={runMarkLabel(mark)} />
+                    )}
+                    <small>#{index + 1}</small>
+                  </button>
+                );
+              })}
               {outlineCells.length === 0 && (
                 <p className="outline-empty">No cells match “{outlineFilter}”.</p>
               )}
@@ -1634,7 +2083,7 @@ export default function App() {
               <br />
               <kbd>⌘S</kbd> save · <kbd>⌘O</kbd> open
               <br />
-              <kbd>⌘↵</kbd> run or compile
+              <kbd>⇧↵</kbd> run or compile
               <br />
               <kbd>⌘Z</kbd> undo · <kbd>⇧⌘Z</kbd> redo
               <br />
@@ -1667,6 +2116,19 @@ export default function App() {
           hidden
         />
 
+        {!trusted && (
+          <div className="draft-banner trust-banner" role="alert">
+            <span>
+              This notebook was opened from a file. Its code runs with your permissions.
+            </span>
+            <div className="draft-actions">
+              <button type="button" className="run" onClick={() => setTrust(true)}>
+                Trust notebook
+              </button>
+            </div>
+          </div>
+        )}
+
         {pendingDraft && (
           <div className="draft-banner" role="status">
             <span>
@@ -1690,7 +2152,7 @@ export default function App() {
             <input
               value={doc.title}
               onChange={(event) => updateTitle(event.target.value)}
-              aria-label="Document title"
+              aria-label="Notebook title"
             />
             <div className="doc-meta">
               <span>
@@ -1703,7 +2165,7 @@ export default function App() {
                     ? 'Unsaved changes'
                     : filePath
                       ? baseName(filePath)
-                      : 'Local document'}
+                      : 'Local notebook'}
               </span>
               {readingMode && <span className="mode-tag">READING</span>}
             </div>
@@ -1738,10 +2200,10 @@ export default function App() {
               <Keyboard size={14} />
             </button>
             <span className="top-divider" />
-            <button type="button" onClick={() => void saveDocument()} title="Save document (⌘S)">
+            <button type="button" onClick={() => void saveDocument()} title="Save notebook (⌘S)">
               <Download size={14} /> <span className="btn-label">Save</span>
             </button>
-            <button type="button" onClick={() => void openDocument()} title="Open document (⌘O)">
+            <button type="button" onClick={() => void openDocument()} title="Open notebook (⌘O)">
               <FileUp size={14} /> <span className="btn-label">Open</span>
             </button>
             <span className="top-divider" />
@@ -1820,7 +2282,7 @@ export default function App() {
           {!firstRunDismissed && (
             <div className="first-run-hint" role="note">
               <span>
-                <b>⌘↵</b> runs a cell · hold a cell header to reorder · everything stays on this
+                <b>⇧↵</b> runs a cell · hold a cell header to reorder · everything stays on this
                 machine.
               </span>
               <button
@@ -1835,6 +2297,7 @@ export default function App() {
             </div>
           )}
           <div className="cells">
+            <h1 className="print-only-title">{doc.title}</h1>
             {freshNotebook && (
               <section className="starter-panel" aria-label="Start a notebook">
                 <div className="starter-head">
@@ -1873,6 +2336,49 @@ export default function App() {
                     <BookOpen size={13} /> Example notebook
                   </button>
                 </div>
+                <div className="starter-runtimes">
+                  <span className="eyebrow">RUNTIMES</span>
+                  <div className="starter-runtime-list">
+                    {runtimes.map(([label, available]) => (
+                      <button
+                        key={label}
+                        type="button"
+                        className={available ? 'on' : ''}
+                        onClick={() => openSettings('runtimes')}
+                        title={
+                          available
+                            ? `${label} detected`
+                            : `${label} not detected · open settings to set a path`
+                        }
+                      >
+                        <i className={available ? 'dot green' : 'dot'} /> {label}
+                      </button>
+                    ))}
+                  </div>
+                  <small>
+                    Detected automatically. Set custom executable paths in Settings.
+                  </small>
+                </div>
+                {IN_TAURI && recentDocs.length > 0 && (
+                  <div className="starter-recents">
+                    <span className="eyebrow">RECENT</span>
+                    <div className="starter-recent-list">
+                      {recentDocs.map((entry) => (
+                        <button
+                          key={entry.path}
+                          type="button"
+                          className="starter-recent"
+                          title={entry.path}
+                          onClick={() => void openRecent(entry)}
+                        >
+                          <History size={12} />
+                          <span>{entry.title}</span>
+                          <small>{baseName(entry.path)}</small>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
               </section>
             )}
             {doc.cells.map((cell, index) => (
@@ -1895,6 +2401,8 @@ export default function App() {
                   index={index}
                   total={doc.cells.length}
                   busy={busyCells.has(cell.id)}
+                  runMark={cellRunMark(cell, runSources[cell.id], busyCells.has(cell.id))}
+                  stale={staleIds.has(cell.id)}
                   dragging={draggingId === cell.id}
                   active={activeCellId === cell.id}
                   readingMode={readingMode}
@@ -1959,6 +2467,26 @@ export default function App() {
               {notice.message}
             </span>
             <span className="status-meta">
+              {changedIds.length > 0 && busyCells.size === 0 && (
+                <button
+                  type="button"
+                  className="changed-count"
+                  onClick={runChanged}
+                  title="Run cells edited since their last run"
+                >
+                  <i className="dot amber" /> {changedIds.length} changed
+                </button>
+              )}
+              {failedCell && busyCells.size === 0 && (
+                <button
+                  type="button"
+                  className="changed-count failed-count"
+                  onClick={() => goToCell(failedCell.id)}
+                  title="Jump to the first failed cell"
+                >
+                  <i className="dot red" /> Failed
+                </button>
+              )}
               {busyCells.size > 0 ? (
                 <button
                   type="button"
@@ -1974,6 +2502,28 @@ export default function App() {
               ) : (
                 <span>
                   {readyRuntimes}/{runtimes.length} runtimes ready
+                </span>
+              )}
+              {hasCodeCells && (
+                <button
+                  type="button"
+                  className="session-chip"
+                  onClick={() => void restartSession()}
+                  title="Python and SageMath share one session per notebook. Restart it to clear all definitions."
+                >
+                  <RotateCcw size={10} /> Restart session
+                </button>
+              )}
+              {autoSave && (
+                <span
+                  className="autosave-chip"
+                  title={
+                    filePath
+                      ? 'Changes are written to the notebook file automatically'
+                      : 'Autosave starts after the notebook has been saved once'
+                  }
+                >
+                  <i className="dot green" /> Autosave
                 </span>
               )}
               <span>TAU 0.1.0 · OFFLINE-FIRST</span>

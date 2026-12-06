@@ -1,0 +1,94 @@
+import { describe, expect, it, vi } from 'vitest';
+import { fireEvent, render, screen } from '@testing-library/react';
+import { CommandPalette } from '../../src/components/CommandPalette';
+import { SettingsModal } from '../../src/components/SettingsModal';
+import { DEFAULT_SETTINGS } from '../../src/lib/document';
+
+describe('command palette', () => {
+  it('filters and runs a command with the keyboard', () => {
+    const run = vi.fn();
+    const close = vi.fn();
+    render(
+      <CommandPalette
+        actions={[
+          { id: 'run-all', label: 'Run all cells', group: 'Notebook', run },
+          { id: 'theme', label: 'Switch to light mode', group: 'View', run: vi.fn() },
+        ]}
+        onClose={close}
+      />,
+    );
+
+    const input = screen.getByRole('textbox');
+    fireEvent.change(input, { target: { value: 'run all' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(close).toHaveBeenCalledTimes(1);
+  });
+
+  it('remembers the last command in local storage', () => {
+    const run = vi.fn();
+    render(
+      <CommandPalette
+        actions={[{ id: 'export', label: 'Export notebook', group: 'Document', run }]}
+        onClose={() => {}}
+      />,
+    );
+    const input = screen.getByRole('textbox');
+    fireEvent.change(input, { target: { value: 'export' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(run).toHaveBeenCalled();
+    const stored = JSON.parse(localStorage.getItem('tau.recent-commands') ?? '[]');
+    expect(stored[0]).toBe('export');
+  });
+});
+
+describe('settings', () => {
+  it('toggles restricted network mode from the advanced tab', () => {
+    const onChange = vi.fn();
+    render(
+      <SettingsModal
+        settings={{ ...DEFAULT_SETTINGS }}
+        tools={{ sage: true, python: true, lean: false, mathlib: false, pdflatex: true }}
+        initialTab="runtimes"
+        onChange={onChange}
+        onReset={vi.fn()}
+        onRecheck={vi.fn()}
+        defaultCellLayout="auto"
+        onDefaultCellLayoutChange={vi.fn()}
+        onClose={vi.fn()}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('tab', { name: 'Advanced' }));
+    fireEvent.click(screen.getByLabelText(/Restricted mode/i));
+
+    expect(onChange).toHaveBeenCalledWith({ restrictedNetwork: true });
+  });
+
+  it('shows detected runtime versions', () => {
+    render(
+      <SettingsModal
+        settings={{ ...DEFAULT_SETTINGS }}
+        tools={{
+          sage: true,
+          python: true,
+          lean: true,
+          mathlib: true,
+          pdflatex: true,
+          versions: { python: 'Python 3.14.5', lean: 'Lean 4.20.0' },
+          paths: { python: '/usr/bin/python3' },
+        }}
+        initialTab="runtimes"
+        onChange={vi.fn()}
+        onReset={vi.fn()}
+        onRecheck={vi.fn()}
+        defaultCellLayout="auto"
+        onDefaultCellLayoutChange={vi.fn()}
+        onClose={vi.fn()}
+      />,
+    );
+    expect(screen.getByText('Python 3.14.5')).toBeTruthy();
+    expect(screen.getByText('Lean 4.20.0')).toBeTruthy();
+  });
+});

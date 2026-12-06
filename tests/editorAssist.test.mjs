@@ -92,6 +92,15 @@ test('Enter keeps indentation, opens blocks, and splits pairs', () => {
   });
 });
 
+test('LaTeX environments close themselves on Enter', () => {
+  const source = '\\begin{align}';
+  assert.deepEqual(handleNewline(state(source, source.length), 'latex'), {
+    value: '\\begin{align}\n  \n\\end{align}',
+    start: 16,
+    end: 16,
+  });
+});
+
 test('Markdown lists increment, continue quotes, and exit on an empty item', () => {
   assert.deepEqual(continueMarkdownList(state('- item', 6)), {
     value: '- item\n- ',

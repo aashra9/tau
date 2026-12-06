@@ -34,7 +34,7 @@ const DEFAULT_SOURCES: Record<CellKind, string> = {
   latex: '\\[ a^2 + b^2 = c^2 \\]',
   sage: 'print(2 + 2)',
   python: 'from fractions import Fraction\n\nprint(Fraction(1, 2) + Fraction(1, 3))',
-  lean: 'example (n : ℕ) : n + 0 = n := by\n  simp',
+  lean: 'example (n : Nat) : n + 0 = n := rfl',
 };
 
 export const DEFAULT_SETTINGS: RuntimeSettings = {
@@ -44,6 +44,7 @@ export const DEFAULT_SETTINGS: RuntimeSettings = {
   latexPath: 'pdflatex',
   leanProject: '',
   timeoutSecs: 120,
+  restrictedNetwork: false,
 };
 
 const SETTINGS_KEY = STORAGE_KEYS.runtimeSettings;
@@ -119,7 +120,7 @@ export const EXAMPLE_DOCUMENT: TauDocument = {
     {
       id: 'c5',
       kind: 'lean',
-      source: 'example (n : ℕ) : n + 0 = n := by\n  simp',
+      source: 'example (n : Nat) : n + 0 = n := rfl',
     },
   ],
 };
@@ -176,8 +177,7 @@ export function parseDocument(text: string): TauDocument {
       ...(cell.layout === 'stacked' || cell.layout === 'side-by-side'
         ? { layout: cell.layout }
         : {}),
-    };
-  });
+    };  });
 
   if (cells.length === 0) {
     cells.push({ id: uid(), kind: 'markdown', source: '' });
@@ -199,7 +199,12 @@ export function serializeDocument(doc: TauDocument): TauDocument {
   return {
     ...doc,
     cells: doc.cells.map((cell) => {
-      const { status: _status, elapsedMs: _elapsedMs, ...persisted } = cell;
+      const {
+        status: _status,
+        elapsedMs: _elapsedMs,
+        fromPreviousSession: _previous,
+        ...persisted
+      } = cell;
       return persisted;
     }),
   };
@@ -245,6 +250,7 @@ export function loadSettings(): RuntimeSettings {
           : DEFAULT_SETTINGS.latexPath,
       leanProject: typeof parsed.leanProject === 'string' ? parsed.leanProject : '',
       timeoutSecs: normalizeTimeout(parsed.timeoutSecs),
+      restrictedNetwork: parsed.restrictedNetwork === true,
     };
   } catch {
     return { ...DEFAULT_SETTINGS };

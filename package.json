@@ -12,7 +12,8 @@
     "typecheck": "tsc --noEmit",
     "check": "tsc --noEmit && cargo check --manifest-path src-tauri/Cargo.toml",
     "test:rust": "cargo test --manifest-path src-tauri/Cargo.toml",
-    "test:lib": "node --test tests/*.test.mjs",
+    "test:lib": "node --import ./tests/tsResolve.mjs --test tests/*.test.mjs",
+    "test:ui": "vitest run",
     "format:rust": "cargo fmt --manifest-path src-tauri/Cargo.toml",
     "tauri": "tauri"
   },
@@ -26,10 +27,14 @@
   },
   "devDependencies": {
     "@tauri-apps/cli": "^2.0.0",
+    "@testing-library/dom": "^10.4.2",
+    "@testing-library/react": "^16.3.3",
     "@types/react": "^18.3.12",
     "@types/react-dom": "^18.3.1",
     "@vitejs/plugin-react": "^4.3.4",
+    "jsdom": "^31.0.1",
     "typescript": "~5.6.2",
-    "vite": "^6.0.1"
+    "vite": "^6.0.1",
+    "vitest": "^5.1.2"
   }
 }

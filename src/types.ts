@@ -13,6 +13,8 @@ export interface Cell {
   status?: CellStatus;
   elapsedMs?: number;
   layout?: CellLayout;
+  /** True when an output was restored from disk rather than produced this session. */
+  fromPreviousSession?: boolean;
 }
 
 export interface TauDocument {
@@ -37,6 +39,8 @@ export interface ToolStatus {
   lean: boolean;
   mathlib: boolean;
   pdflatex: boolean;
+  paths?: Record<string, string>;
+  versions?: Record<string, string>;
 }
 
 export interface RuntimeSettings {
@@ -46,6 +50,8 @@ export interface RuntimeSettings {
   latexPath: string;
   leanProject: string;
   timeoutSecs: number;
+  /** macOS: deny network access to code cells (best-effort sandbox). */
+  restrictedNetwork: boolean;
 }
 
 export type NoticeTone = 'info' | 'success' | 'error';

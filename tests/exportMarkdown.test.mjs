@@ -1,7 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { cellToMarkdown, documentToMarkdown } from '../src/lib/exportMarkdown.ts';
-
 test('prose cells keep their Markdown source', () => {
   assert.equal(
     cellToMarkdown({ id: '1', kind: 'markdown', source: '## Hi\n\nSome $x$.' }),
@@ -33,4 +32,23 @@ test('a whole document starts with its title', () => {
   assert.ok(markdown.startsWith('# My notes\n\nIntro'));
   assert.ok(markdown.includes('```python\nprint(2)\n```'));
   assert.ok(markdown.endsWith('\n'));
+});
+
+test('export options can drop outputs and add run metadata', () => {
+  const cell = {
+    id: 'c',
+    kind: 'python',
+    source: 'print(3)',
+    output: '3',
+    status: 'ok',
+    elapsedMs: 1250,
+  };
+  assert.equal(
+    cellToMarkdown(cell, { includeOutputs: false }),
+    '```python\nprint(3)\n```',
+  );
+  assert.equal(
+    cellToMarkdown(cell, { includeMeta: true }),
+    '> Python · last run ok · 1.25 s\n\n```python\nprint(3)\n```\n\n```output\n3\n```',
+  );
 });

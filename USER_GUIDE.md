@@ -97,6 +97,7 @@ npm run typecheck   # TypeScript
 npm run check       # TypeScript + cargo check
 npm run test:rust   # Rust unit tests
 npm run test:lib    # Pure TypeScript helpers (Node 22.6+)
+npm run test:ui     # React component smoke tests (Vitest + jsdom)
 npm run build       # frontend production build
 ```
 
@@ -123,7 +124,7 @@ Tau uses a docked left pane and one broad notebook column:
 - **Top bar** — editable document title, cell count, save state, and document actions (command palette, find, shortcut sheet, Save, Open, Undo/Redo, Run all/Stop all, Export `.tex`, Compile PDF, Open PDF). On narrow windows the action labels collapse to icons.
 - **Cells** — every cell is stacked vertically and uses the full notebook width. Each cell has a compact header, editor, preview, and output.
 
-When the notebook is empty, a **Start with** panel offers four starter templates (proof sketch, calculation, script, notes) alongside quick actions for opening a file, adding a cell, or opening the command palette. A small first-run hint above the notebook summarizes the core gestures and can be dismissed.
+When the notebook is empty, a **Start with** panel offers four starter templates (proof sketch, calculation, script, notes) alongside quick actions for opening a file, adding a cell, or opening the command palette. In the desktop app it also lists your recently opened notebooks. A small first-run hint above the notebook summarizes the core gestures and can be dismissed.
 
 The cells in this build are **Text**, **Markdown**, **LaTeX**, **SageMath**, **Python**, and **Lean 4**.
 
@@ -131,8 +132,8 @@ The cells in this build are **Text**, **Markdown**, **LaTeX**, **SageMath**, **P
 
 Every cell is always visible and editable in the single main pane. Cells are shown in document order with a number (`#1`, `#2`, …); the cell you last interacted with is highlighted, and the left-pane outline marks it too.
 
-- **Run** appears on SageMath, Python, and Lean 4 cells. While a cell is running, the same button becomes **Cancel**, which stops that subprocess immediately. A status chip shows Running, OK, or Error, plus the last run time.
-- **Run all** in the top bar executes every executable cell in document order; **Stop all** cancels the current cell and stops the queue. The `…` menu also offers Run from here and Run above.
+- **Run** appears on SageMath, Python, and Lean 4 cells. While a cell is running, the same button becomes **Cancel**, which stops that subprocess immediately. A status chip shows Running, OK, or Error, plus the last run time. If you edit a cell after running it, a **Changed** chip appears instead.
+- **Run all** in the top bar executes every executable cell in document order; **Stop all** cancels the current cell and stops the queue. The `…` menu also offers Run from here and Run above. When any cell has changed since its last run, the status bar shows a **Run changed** action and the palette gains **Run changed cells**.
 - If a cell fails, a **Settings** button appears next to its status and opens the matching settings tab (Lean, LaTeX, or runtimes).
 - **Compile** appears on LaTeX cells and compiles just that cell.
 - Use the **eye** button in a cell header to hide or show its source. When the source is hidden, the header and the preview are merged so the preview uses the freed space.
@@ -141,9 +142,9 @@ Every cell is always visible and editable in the single main pane. Cells are sho
 - Drag the **grip handle** at the left of a cell header to move the cell above or below another cell, or press and hold anywhere on the header and drag. The `…` menu also has **Move up** / **Move down**, and the focused grip handle responds to `↑` / `↓`.
 - Click anywhere on a cell header (away from its buttons) to collapse or expand the cell.
 - For Markdown and LaTeX cells, the header layout button switches the editor and preview between **side by side** and **stacked** (editor above preview). The default for new cells is set in Settings → Advanced.
-- Open the **…** menu for Run from here, Run above, Duplicate, Convert to…, Copy source, Copy as Markdown, Copy output, Clear output, and Delete. Deleting or clearing output shows an Undo toast.
+- Open the **…** menu for Run from here, Run above, Duplicate, Copy source, Copy as Markdown, Copy output, Clear output, and Delete. Deleting or clearing output shows an Undo toast. To change a cell's type, use the type dropdown in its header.
 - Use the **Undo** and **Redo** buttons (or `⌘Z` / `⇧⌘Z` outside a text editor) for structural changes.
-- `⌘↵` while editing a cell runs or compiles that cell.
+- `⇧↵` (or `⌘↵`) runs or compiles the focused cell.
 - The editor indents with `Tab` and outdents with `⇧Tab`; brackets and quotes pair automatically; `Enter` keeps indentation and continues Markdown lists and blockquotes. In Markdown cells, `⌘B` and `⌘I` wrap the selection in bold or italic markers.
 - Lean errors are shown as clickable diagnostics; select one to jump to its line in the source, or use the copy button beside it. The header's issue badge jumps straight to the first diagnostic. Raw compiler output stays available under **Raw output**.
 - Output supports ANSI colors, line-wrap toggling (remembered), resizing, and copying. Long output is shortened to a preview with a **Show all** action, and the expand control reveals the full text.
@@ -169,8 +170,12 @@ To insert at a specific position, hover between two cells (or above the first) a
 
 - **Open** (`⌘O`) uses a native file picker for `.tau` and `.json` files.
 - **Save** (`⌘S`) opens a native save dialog. The title becomes the suggested filename.
-- **New document** creates a blank notebook with a single empty cell; the starter panel appears there.
-- The notebook header shows **Local document**, **Unsaved changes**, or the saved filename, with a brief **Saved** confirmation after writing.
+- **New notebook** creates a blank notebook with a single empty cell; the starter panel appears there, with recently opened notebooks listed in the desktop app.
+- **Export** commands in the palette write the notebook as Markdown (source and outputs), export a run log with status and elapsed time, export LaTeX source, or compile a PDF.
+- **Autosave** (palette → *Enable autosave*) writes changes to the current `.tau` file after a short pause. Saves are atomic. Draft recovery still protects unsaved new notebooks.
+- **Print / Save as PDF** (`⌘P`) prints the notebook as a document; choose “Save as PDF” in the print dialog to export a PDF.
+- The notebook header shows **Local notebook**, **Unsaved changes**, or the saved filename, with a brief **Saved** confirmation after writing.
+- Opening a notebook with executable cells starts **untrusted**: a banner asks you to trust it before code can run.
 - Closing the window with unsaved changes asks for confirmation (Tauri); in a browser tab the standard unload warning applies.
 
 ---
@@ -225,7 +230,7 @@ print("Bases:", M.bases())
 print("Rank:", M.rank())
 ```
 
-Click **Run** or press `⌘↵` while editing the cell. Tau runs `sage -c "<code>"` and shows stdout/stderr in the cell's output panel. Sage starts a fresh process for each run, so variables do not persist between runs or between cells.
+Click **Run** or press `⇧↵` (or `⌘↵`). Tau runs Sage in a persistent session (with the Sage preparser) and shows stdout/stderr in the cell's output panel. Variables and functions persist between cells and between runs in the same notebook. Use **Restart code session** in the palette to clear them.
 
 ### Python cells
 
@@ -238,7 +243,7 @@ values = [Fraction(1, k) for k in range(1, 5)]
 print("Sum:", sum(values))
 ```
 
-Click **Run** or press `⌘↵`. Tau runs `python3 -c "<code>"` and shows stdout/stderr in the cell's output panel. Each run is a fresh process; no variables are shared between cells.
+Click **Run** or press `⇧↵` (or `⌘↵`). Tau runs Python in a persistent session and shows stdout/stderr in the cell's output panel. Variables and functions persist between cells and between runs in the same notebook. Use **Restart code session** in the palette to clear them.
 
 ### Lean 4 cells
 
@@ -249,12 +254,12 @@ example (n : ℕ) : n + 0 = n := by
   simp
 ```
 
-Click **Run** or press `⌘↵` while editing the cell. Tau writes the source to a temporary `.lean` file and runs it.
+Click **Run** or press `⇧↵` (or `⌘↵`). Tau writes the source to a temporary `.lean` file and runs it.
 
 - With **Lean project directory** set to a Lake project, Tau runs `lake env lean <file>` from that directory.
 - Without a project directory, Tau runs `lean <file>` directly.
 - Mathlib imports require a project where Mathlib is already installed.
-- Lean processes are independent; there is no shared proof state between cells.
+- Earlier Lean cells that ran successfully and are unchanged are prepended as context (with imports hoisted), so definitions and theorems carry forward. Diagnostics are mapped back to the current cell's line numbers.
 
 ### Setting up Mathlib
 
@@ -281,7 +286,9 @@ lake build
 
 ### Output panel
 
-Each executable cell has its own output card showing stdout and stderr, the run state, and a copy button. Outputs are stored with the document when you save. If a run times out, the output explains that the process was stopped.
+Each executable cell has its own output card showing stdout and stderr, the run state, and a copy button. Output is streamed while the cell runs, and the elapsed timer updates live. Outputs are stored with the document when you save; restored outputs are marked **previous session** until the cell runs again. If a run times out, the output explains that the process was stopped.
+
+Output tools: copy, toggle line wrapping, expand/collapse long output, and clear. In the header, **Changed** means the cell was edited since its last run, and **Stale** means an earlier cell in the same session changed after this one ran. **Restart session** in the status bar clears Python/SageMath memory.
 
 ---
 
@@ -297,8 +304,9 @@ Open Settings from **Runtime settings** in the left pane.
 | **Lean project directory** | Optional Lake project directory | `/Users/you/mathlib-project` |
 | **LaTeX engine** | `pdflatex` command or full path | `pdflatex`, `/Library/TeX/texbin/pdflatex` |
 | **Execution timeout** | Seconds before a subprocess is stopped | `120` default, `3600` maximum |
+| **Restricted mode** | macOS: deny network access to code cells | Off by default |
 
-Tau probes each executable with `--version` and shows **Detected** or **Not detected**. It also checks the configured Lean project for Mathlib at `<project>/.lake/packages/mathlib` and shows a **Mathlib project** status.
+Tau probes each executable with `--version` and shows **Detected** or **Not detected**, plus the version and resolved path. It also checks the configured Lean project for Mathlib at `<project>/.lake/packages/mathlib` and shows a **Mathlib project** status. **Recheck runtimes** probes again, and **Copy diagnostics** in the palette copies a support report.
 
 **Reset defaults** restores the built-in paths and timeout.
 
@@ -314,9 +322,10 @@ Because Tau is launched as a desktop app, it may not inherit your shell's `PATH`
 | `⌘F` | Find in sources and outputs |
 | `⌘G` / `⇧⌘G` | Next or previous search match |
 | `?` or `⌘/` | Show the shortcut sheet |
-| `⌘S` | Save document |
-| `⌘O` | Open document |
-| `⌘↵` / `⇧↵` | Run the focused SageMath/Python/Lean cell, or compile the focused LaTeX cell |
+| `⌘S` | Save notebook |
+| `⌘O` | Open notebook |
+| `⌘P` | Print / Save as PDF |
+| `⇧↵` / `⌘↵` | Run the focused SageMath/Python/Lean cell, or compile the focused LaTeX cell |
 | `Tab` / `⇧Tab` | Indent or outdent in the editor |
 | `⌘B` / `⌘I` | Bold or italic in a Markdown cell |
 | `⌘Z` | Undo the last structural change (outside a text editor) |
@@ -485,18 +494,20 @@ The file's JSON must contain `"format": "tau"`. A plain `.json` file is not auto
 
 Tau executes SageMath, Python, and Lean with your current OS user permissions. It is **not** a sandbox.
 
+- Opened notebooks start untrusted; only run code after you choose **Trust notebook**.
 - Treat executable cells like terminal commands.
 - Only open and run `.tau` documents you trust.
 - Do not run untrusted Sage, Python, or Lean source.
 - Review a document before pressing **Run**.
 - Be especially careful with Lean project directories, since `lake env` runs commands from that project.
+- **Restricted mode** (Settings → Advanced, macOS) blocks network access for code cells, but does not restrict file access. It is a best-effort guard, not a sandbox.
 
 ---
 
 ## 12. Current limitations
 
-- Output is not streamed while a cell runs; it appears when execution finishes or is cancelled.
 - LaTeX export only includes LaTeX cells.
 - The Markdown/LaTeX preview is a small subset, not a full renderer.
-- Each executable cell runs in a fresh process; no shared kernel or variables.
+- SageMath and Python share a persistent session per notebook; Lean reuses earlier successful cells as context. Sessions reset on new/open, timeout, cancel, or **Restart code session**.
+- Restricted mode limits network access only; it is not a filesystem sandbox.
 - Settings are per-device, not stored in the document.

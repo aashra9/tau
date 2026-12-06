@@ -49,25 +49,25 @@ npm run test:lib    # Pure TypeScript helpers (needs Node 22.6+ for type strippi
 ## Using Tau
 
 - **Notebook layout**: a dockable left pane holds the **Add cell** button, runtime status, a filterable cell outline, and view/workspace actions. The pane can be collapsed to an icon rail or resized by dragging its edge; the notebook takes the remaining width. Cells are reordered by dragging the grip handle.
-- **Starters and empty states**: an empty notebook offers starter templates (proof sketch, calculation, script, notes), plus quick actions to open a file, add a cell, or open the command palette. A dismissible first-run hint points at the essential gestures.
+- **Starters and empty states**: an empty notebook offers starter templates (proof sketch, calculation, script, notes), plus quick actions to open a file, add a cell, or open the command palette. On the desktop app, recently opened notebooks are listed underneath for one-click reopening. A dismissible first-run hint points at the essential gestures.
 - **Add cell picker**: one button opens a searchable chooser for Text, Markdown, LaTeX, SageMath, Python, or Lean 4. Hover between cells to insert at that exact position.
-- **Compact cells**: source and output controls live in the cell header. Hiding the source merges the cell directly into its preview, and hiding output leaves a small `OUTPUT` chip in the header. Click a cell header to collapse it, and the collapsed state is remembered. Markdown and LaTeX cells can switch between side-by-side and stacked editor/preview panes.
-- **Cell options**: the `…` menu can run from here or above, duplicate a cell, convert its type, copy its source, output, or the cell as Markdown, clear output, or delete it.
-- **Command palette and search**: `⌘K` opens a searchable command list with recent commands, grouped sections, icons, and match highlighting; `⌘F` finds text across sources and outputs, with a contextual result list and next/previous navigation (`↵` / `⇧↵` or `⌘G` / `⇧⌘G`).
+- **Compact cells**: source and output controls live in the cell header. The cell type is a dropdown in the header, so a cell can be switched between Text, Markdown, LaTeX, SageMath, Python, and Lean 4 in place. Hiding the source merges the cell directly into its preview, and hiding output leaves a small `OUTPUT` chip in the header. Click a cell header to collapse it, and the collapsed state is remembered. Markdown and LaTeX cells can switch between side-by-side and stacked editor/preview panes.
+- **Cell options**: the `…` menu can run from here or above, duplicate a cell, copy its source, output, or the cell as Markdown, clear output, or delete it.
+- **Command palette and search**: `⌘K` opens a searchable command list with recent commands, grouped sections, icons, and match highlighting; `⌘F` finds text across sources and outputs, with a contextual result list and next/previous navigation (`↵` / `⇧↵` or `⌘G` / `⇧⌘G`). The palette also exports the notebook as Markdown or opens the print dialog.
 - **Shortcut sheet**: press `?` (or `⌘/`) for the full keyboard reference.
 - **Button hierarchy**: primary actions (Run, Run all, Done) are filled; secondary and icon actions stay quiet until hovered; toggles (reading mode, output, wrapping) show a pressed state.
 - **Light/dark mode**: switch from the left pane; the choice is remembered on this device.
-- **Open / Save** use native macOS file dialogs. Documents are written as UTF-8 JSON with the `.tau` extension.
+- **Open / Save** use native macOS file dialogs. Documents are written as UTF-8 JSON with the `.tau` extension. Recently opened or saved notebooks are remembered for quick reopening from the starter panel.
 - **Undo / redo**: structural edits (add, delete, duplicate, reorder, clear output) can be undone with the toolbar buttons or `⌘Z` / `⇧⌘Z`. Text editing keeps the editor's native undo.
 - **Draft recovery**: unsaved edits are autosaved locally and offered back after a crash or restart.
-- **Run controls**: each executable cell can be run or cancelled, and **Run all** executes every SageMath, Python, and Lean cell in order with a **Stop all** action. The `…` menu can also **Run from here** or **Run above**. A status chip shows Running, OK, or Error with the last execution time, and an errored cell offers a **Settings** shortcut. The running count in the status bar jumps to a running cell.
+- **Run controls**: each executable cell can be run or cancelled, and **Run all** executes every SageMath, Python, and Lean cell in order with a **Stop all** action. The `…` menu can also **Run from here** or **Run above**. A status chip shows Running, OK, or Error with the last execution time, and an errored cell offers a **Settings** shortcut. A **Changed** chip marks a cell whose source was edited since its last run; the status bar and command palette then offer **Run changed cells**. The running count in the status bar jumps to a running cell.
 - **Runtime settings** (executable paths, Lean project directory, timeout) are remembered on this device via local storage.
-- **Keyboard shortcuts**: `⌘S` save, `⌘O` open, `⌘K` commands, `⌘F` find, `⌘G`/`⇧⌘G` next/previous match, `?` shortcut sheet, `⌘↵` or `⇧↵` run or compile the focused cell, `Tab`/`⇧Tab` indent, `⌘B`/`⌘I` bold/italic in Markdown, `⌥⌘↑/↓` move the focused cell, `⌥⌘J/K` focus the next/previous cell, `⇧⌘D` duplicate.
+- **Keyboard shortcuts**: `⌘S` save, `⌘O` open, `⌘P` print, `⌘K` commands, `⌘F` find, `⌘G`/`⇧⌘G` next/previous match, `?` shortcut sheet, `⇧↵` (or `⌘↵`) run or compile the focused cell, `Tab`/`⇧Tab` indent, `⌘B`/`⌘I` bold/italic in Markdown, `⌥⌘↑/↓` move the focused cell, `⌥⌘J/K` focus the next/previous cell, `⇧⌘D` duplicate.
 - **Timeouts**: every SageMath, Python, Lean, and LaTeX subprocess is stopped after the configured timeout (120 seconds by default) so a runaway cell cannot hang the app.
 - **LaTeX**: the live preview renders basic inline and display math. Each LaTeX cell can be compiled individually, or use `Compile PDF` in the notebook header to compile all LaTeX cells into one PDF with an **Open PDF** action.
 - **Markdown**: the preview renders headings, paragraphs, lists, blockquotes, fenced code, emphasis, inline code, and inline math. Raw HTML is never injected. Lists and blockquotes continue on `Enter`, and brackets and quotes pair while typing.
 - **Outputs**: each executable cell has its own output panel with copy, wrap, and expand controls. Long output collapses to a preview with a **Show all** action; the wrap choice is remembered. Lean diagnostics can be jumped to or copied individually.
-- **Printing**: printing (or saving as PDF from the print dialog) lays the notebook out as a document, hiding the app chrome.
+- **Printing**: `⌘P` (or the palette's **Print / Save as PDF**) lays the notebook out as a document, hiding the app chrome; use the print dialog to save a PDF. The palette can also export the notebook as a Markdown file.
 
 ## Lean + Mathlib
 
@@ -75,7 +75,7 @@ For proofs importing Mathlib, create or use a Lake project with Mathlib already 
 
 Lean errors are parsed into clickable diagnostics with line/column locations; selecting one jumps to that position in the cell source.
 
-Tau checks for Mathlib at `<project>/.lake/packages/mathlib` in **Settings**. It is intentionally not shown in the main runtime list for now. The built-in Lean cell uses core Lean so it runs without Mathlib; add `import Mathlib` only after configuring a Mathlib project. If Mathlib is missing:
+Tau checks for Mathlib at `<project>/.lake/packages/mathlib` in **Settings**. It is intentionally not shown in the main runtime list for now. The built-in Lean cell uses core Lean so it runs without Mathlib; core Lean uses `Nat`, while `ℕ` is Mathlib notation. Add `import Mathlib` only after configuring a Mathlib project. If Mathlib is missing:
 
 ```bash
 lake new my-mathlib-project math
@@ -93,7 +93,7 @@ The default executable is `sage`. If installed with MacPorts or Homebrew and not
 
 ## Python
 
-Python cells use the default executable `python3`. If your Python installation is not on the app's PATH, set the full executable path in Settings (for example `/opt/homebrew/bin/python3`). Each run is a fresh process, so variables are not shared between cells.
+Python cells use the default executable `python3`. If your Python installation is not on the app's PATH, set the full executable path in Settings (for example `/opt/homebrew/bin/python3`). Python and SageMath cells share one session per notebook, so functions and variables defined in an earlier cell stay available in later cells. Restart the session from the command palette if you want a clean namespace.
 
 ## `.tau` document format
 
@@ -119,11 +119,24 @@ When opening a file, Tau repairs recoverable issues (missing titles/ids, unknown
 ## Current MVP limitations
 
 - This is an initial prototype, not a production-safe code sandbox. SageMath, Python, and Lean cells execute with the current user's OS permissions. Only run code you trust.
-- Execution has a timeout and manual cancellation, but output is not streamed while a cell runs.
 - LaTeX export compiles only LaTeX cells; Markdown and code cells are not yet incorporated into the PDF.
 - The live preview supports a deliberately small LaTeX/Markdown subset. It is not a full renderer.
-- SageMath, Python, and Lean cells run independently; there is no shared kernel or variable persistence between cells.
+- SageMath and Python cells share a persistent session per notebook, so definitions carry across cells; Lean cells reuse earlier successful cells as context. The session is cleared when you open or create a notebook, after a timeout or cancel, and via **Restart code session** in the palette.
+
+## Runtime strategy
+
+Tau deliberately does not bundle SageMath, Python, Lean, or LaTeX. They are large,
+platform-specific toolchains with their own licenses and update cycles. Tau instead:
+
+1. Resolves each runtime from your configured path or common install locations
+   (`/opt/homebrew/bin`, `/usr/local/bin`, `/Library/TeX/texbin`, `~/.elan/bin`, …).
+2. Shows detection status, version, and the resolved path in Settings → Runtimes.
+3. Fails with an actionable message that points back to Settings.
+
+If you want a zero-setup download later, add an optional "managed Python" helper
+(uv or python-build-standalone) as a separate signed component; keep SageMath,
+Lean, and TeX external. Never silently download or execute runtimes.
 
 ## Security note
 
-This app is intentionally local-first, but local execution is not the same as sandboxing. Treat executable cells like terminal commands. Do not open and run untrusted `.tau` documents.
+This app is intentionally local-first, but local execution is not the same as sandboxing. Opened notebooks start untrusted and must be trusted before code runs. Treat executable cells like terminal commands. Do not open and run untrusted `.tau` documents. On macOS, Settings → Advanced offers an opt-in **Restricted mode** that denies network access to code cells (file access is unchanged).

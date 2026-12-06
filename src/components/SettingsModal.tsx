@@ -27,11 +27,22 @@ const TABS: ReadonlyArray<{ id: SettingsTab; label: string }> = [
   { id: 'advanced', label: 'Advanced' },
 ];
 
-function ToolState({ label, available }: { label: string; available: boolean }) {
+function ToolState({
+  label,
+  available,
+  detail,
+  hint,
+}: {
+  label: string;
+  available: boolean;
+  detail?: string;
+  hint?: string;
+}) {
   return (
-    <span className={available ? 'ok' : 'err'}>
+    <span className={available ? 'ok' : 'err'} title={hint}>
       <i className={available ? 'dot green' : 'dot'} />
       {label} {available ? 'detected' : 'not detected'}
+      {available && detail ? <small className="tool-detail">{detail}</small> : null}
     </span>
   );
 }
@@ -173,10 +184,30 @@ export function SettingsModal({
               />
 
               <div className="runtime-checks">
-                <ToolState label="SageMath" available={tools.sage} />
-                <ToolState label="Python" available={tools.python} />
-                <ToolState label="Lean" available={tools.lean} />
-                <ToolState label="LaTeX" available={tools.pdflatex} />
+                <ToolState
+                  label="SageMath"
+                  available={tools.sage}
+                  detail={tools.versions?.sage}
+                  hint={tools.paths?.sage}
+                />
+                <ToolState
+                  label="Python"
+                  available={tools.python}
+                  detail={tools.versions?.python}
+                  hint={tools.paths?.python}
+                />
+                <ToolState
+                  label="Lean"
+                  available={tools.lean}
+                  detail={tools.versions?.lean}
+                  hint={tools.paths?.lean}
+                />
+                <ToolState
+                  label="LaTeX"
+                  available={tools.pdflatex}
+                  detail={tools.versions?.pdflatex}
+                  hint={tools.paths?.pdflatex}
+                />
               </div>
 
               <button type="button" className="ghost recheck" onClick={recheck} disabled={checking}>
@@ -268,6 +299,21 @@ export function SettingsModal({
               <p className="hint">
                 Applies to new cells. Each cell can override this from the layout button in its
                 header.
+              </p>
+
+              <label className="check-row">
+                <input
+                  type="checkbox"
+                  checked={settings.restrictedNetwork}
+                  onChange={(event) =>
+                    onChange({ restrictedNetwork: event.target.checked })
+                  }
+                />
+                Restricted mode: block network access for code cells
+              </label>
+              <p className="hint">
+                macOS only. Code cells still run with your file permissions, but cannot make
+                network connections. Some packages may fail to import in this mode.
               </p>
 
               <div className="modal-actions inline-actions">

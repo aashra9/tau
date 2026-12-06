@@ -44,6 +44,7 @@ import { diagnosticOffset, parseLeanDiagnostics } from '../lib/lean';
 import { loadPreference, savePreference } from '../lib/preferences';
 import { STORAGE_KEYS } from '../lib/storageKeys';
 import { cellToMarkdown } from '../lib/exportMarkdown';
+import { runMarkLabel, type RunMark } from '../lib/runState';
 import {
   continueMarkdownList,
   handleBackspacePair,
@@ -65,6 +66,8 @@ interface CellCardProps {
   index: number;
   total: number;
   busy: boolean;
+  runMark: RunMark;
+  stale?: boolean;
   dragging: boolean;
   active: boolean;
   readingMode: boolean;
@@ -109,6 +112,8 @@ export function CellCard({
   index,
   total,
   busy,
+  runMark,
+  stale,
   dragging,
   active,
   readingMode,
@@ -141,9 +146,18 @@ export function CellCard({
 }: CellCardProps) {
   const [showInput, setShowInput] = useState(true);
   const [showOutput, setShowOutput] = useState(true);
+  const [liveElapsed, setLiveElapsed] = useState(0);
+
+  useEffect(() => {
+    if (!busy) return;
+    const started = performance.now();
+    setLiveElapsed(0);
+    const timer = window.setInterval(() => setLiveElapsed(performance.now() - started), 250);
+    return () => window.clearInterval(timer);
+  }, [busy]);
   const [expandOutput, setExpandOutput] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
-  const [convertOpen, setConvertOpen] = useState(false);
+  const [kindMenuOpen, setKindMenuOpen] = useState(false);
   const [wrapOutput, setWrapOutput] = useState(() =>
     loadPreference(STORAGE_KEYS.outputWrap, true),
   );
@@ -151,6 +165,7 @@ export function CellCard({
   const [holding, setHolding] = useState(false);
   const cardRef = useRef<HTMLElement | null>(null);
   const menuRef = useRef<HTMLDivElement>(null);
+  const kindMenuRef = useRef<HTMLDivElement>(null);
   const editorRef = useRef<HTMLTextAreaElement | null>(null);
   const suppressClickRef = useRef(false);
   const holdRef = useRef<{
@@ -165,6 +180,8 @@ export function CellCard({
 
   const executable = cell.kind === 'sage' || cell.kind === 'python' || cell.kind === 'lean';
   const previewable = cell.kind === 'markdown' || cell.kind === 'latex';
+  const awaitingOutput =
+    (executable || cell.kind === 'latex') && cell.output === undefined && !busy;
   const editorVisible = showInput && !readingMode && !collapsed;
   const splitEligible = previewable && editorVisible && cell.layout !== 'stacked';
   const layoutIsSideBySide =
@@ -214,16 +231,23 @@ export function CellCard({
   );
 
   useEffect(() => {
-    if (!menuOpen) return;
-    const closeMenu = (event: PointerEvent) => {
-      if (!menuRef.current?.contains(event.target as Node)) {
-        setMenuOpen(false);
-        setConvertOpen(false);
-      }
+    if (!menuOpen && !kindMenuOpen) return;
+    const closeMenus = (event: PointerEvent) => {
+      if (!menuRef.current?.contains(event.target as Node)) setMenuOpen(false);
+      if (!kindMenuRef.current?.contains(event.target as Node)) setKindMenuOpen(false);
     };
-    document.addEventListener('pointerdown', closeMenu);
-    return () => document.removeEventListener('pointerdown', closeMenu);
-  }, [menuOpen]);
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return;
+      setMenuOpen(false);
+      setKindMenuOpen(false);
+    };
+    document.addEventListener('pointerdown', closeMenus);
+    document.addEventListener('keydown', closeOnEscape);
+    return () => {
+      document.removeEventListener('pointerdown', closeMenus);
+      document.removeEventListener('keydown', closeOnEscape);
+    };
+  }, [menuOpen, kindMenuOpen]);
 
   useEffect(() => {
     savePreference(STORAGE_KEYS.outputWrap, wrapOutput);
@@ -507,7 +531,7 @@ export function CellCard({
 
   const menuItem = (action: () => void) => () => {
     setMenuOpen(false);
-    setConvertOpen(false);
+    setKindMenuOpen(false);
     action();
   };
 
@@ -559,10 +583,42 @@ export function CellCard({
           >
             <GripVertical size={14} />
           </span>
-          <span className={`kind-icon ${cell.kind}`}>
-            <CellIcon kind={cell.kind} />
-          </span>
-          <span className="cell-label">{cellEditorLabel(cell.kind)}</span>
+          <div className="cell-kind-wrap" ref={kindMenuRef}>
+            <button
+              type="button"
+              className="cell-kind-trigger"
+              aria-haspopup="menu"
+              aria-expanded={kindMenuOpen}
+              title="Change cell type"
+              onClick={() => setKindMenuOpen((open) => !open)}
+            >
+              <span className={`kind-icon ${cell.kind}`}>
+                <CellIcon kind={cell.kind} />
+              </span>
+              <span className="cell-label">{cellEditorLabel(cell.kind)}</span>
+              <ChevronDown size={11} className="kind-chevron" />
+            </button>
+            {kindMenuOpen && (
+              <div className="cell-kind-menu" role="menu" aria-label="Cell type">
+                {CELL_KINDS.map((kind) => (
+                  <button
+                    key={kind}
+                    type="button"
+                    role="menuitemradio"
+                    aria-checked={kind === cell.kind}
+                    className={kind === cell.kind ? 'on' : ''}
+                    onClick={menuItem(() => onChangeKind(cell.id, kind))}
+                  >
+                    <span className={`kind-icon ${kind}`}>
+                      <CellIcon kind={kind} size={12} />
+                    </span>
+                    {CELL_LABELS[kind]}
+                    {kind === cell.kind && <Check size={11} className="kind-check" />}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
           <span className="cell-index">#{index + 1}</span>
           {previewable && (
             <span className="preview-tag">
@@ -601,9 +657,26 @@ export function CellCard({
             </span>
           )}
 
-          {cell.elapsedMs !== undefined && (
-            <span className="elapsed-tag" title="Last execution time">
-              {formatDuration(cell.elapsedMs)}
+          {runMark === 'changed' && (
+            <span className="cell-status changed" title={runMarkLabel(runMark)}>
+              <i className="dot amber" />
+              <span className="cell-status-label">Changed</span>
+            </span>
+          )}
+
+          {stale && runMark !== 'changed' && (
+            <span
+              className="cell-status stale"
+              title="An earlier cell changed after this ran; rerun for up-to-date results"
+            >
+              <i className="dot amber" />
+              <span className="cell-status-label">Stale</span>
+            </span>
+          )}
+
+          {(busy || cell.elapsedMs !== undefined) && (
+            <span className="elapsed-tag" title={busy ? 'Elapsed time' : 'Last execution time'}>
+              {formatDuration(busy ? liveElapsed : (cell.elapsedMs ?? 0))}
             </span>
           )}
 
@@ -788,29 +861,6 @@ export function CellCard({
                 <button
                   type="button"
                   role="menuitem"
-                  aria-expanded={convertOpen}
-                  onClick={() => setConvertOpen((open) => !open)}
-                >
-                  <CellIcon kind={cell.kind} size={13} /> Convert to…
-                  <ChevronDown size={11} className="menu-chevron" />
-                </button>
-                {convertOpen && (
-                  <div className="cell-menu-kinds">
-                    {CELL_KINDS.filter((kind) => kind !== cell.kind).map((kind) => (
-                      <button
-                        key={kind}
-                        type="button"
-                        role="menuitem"
-                        onClick={menuItem(() => onChangeKind(cell.id, kind))}
-                      >
-                        {CELL_LABELS[kind]}
-                      </button>
-                    ))}
-                  </div>
-                )}
-                <button
-                  type="button"
-                  role="menuitem"
                   onClick={menuItem(() => onCopyText(cell.source, 'Cell source copied'))}
                 >
                   <ClipboardCopy size={13} /> Copy source
@@ -878,7 +928,14 @@ export function CellCard({
 
               <div className="cell-footer">
                 <span>{lineCount} lines</span>
-                <span>{cellEditorLabel(cell.kind)}</span>
+                <span className="cell-footer-meta">
+                  {awaitingOutput && (
+                    <span className="footer-hint">
+                      {cell.kind === 'latex' ? 'Compile' : 'Run'} to see output
+                    </span>
+                  )}
+                  <span>{cellEditorLabel(cell.kind)}</span>
+                </span>
               </div>
             </>
           )}
@@ -898,6 +955,14 @@ export function CellCard({
           {cell.output !== undefined && showOutput && (
             <div className="output-card nested">
               <div className="output-tools">
+                {cell.fromPreviousSession && (
+                  <span
+                    className="output-origin"
+                    title="This output was restored from a previous session. Rerun the cell to refresh it."
+                  >
+                    previous session
+                  </span>
+                )}
                 <button
                   type="button"
                   title="Copy output"
@@ -925,6 +990,14 @@ export function CellCard({
                   onClick={() => setExpandOutput((value) => !value)}
                 >
                   {expandOutput ? <Minimize2 size={12} /> : <Maximize2 size={12} />}
+                </button>
+                <button
+                  type="button"
+                  title="Clear output"
+                  aria-label="Clear output"
+                  onClick={() => onClearOutput(cell.id)}
+                >
+                  <Trash2 size={12} />
                 </button>
               </div>
               {diagnostics.length > 0 ? (
@@ -1004,7 +1077,10 @@ export function CellCard({
                   )}
                 </>
               ) : (
-                <p className="output-empty">No output yet. Run the cell to see its result here.</p>
+                <p className="output-empty">
+                  No output yet.{' '}
+                  {cell.kind === 'latex' ? 'Compile' : 'Run'} the cell to see its result here.
+                </p>
               )}
             </div>
           )}

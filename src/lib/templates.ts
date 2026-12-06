@@ -15,7 +15,7 @@ export const STARTER_TEMPLATES: readonly StarterTemplate[] = [
     title: 'Proof sketch',
     description: 'State a theorem and close the goal in Lean.',
     kind: 'lean',
-    source: 'theorem add_zero (n : ℕ) : n + 0 = n := by\n  simp',
+    source: 'theorem add_zero (n : Nat) : n + 0 = n := rfl',
   },
   {
     id: 'calculation',

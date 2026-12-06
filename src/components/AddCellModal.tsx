@@ -145,7 +145,8 @@ export function AddCellModal({ onPick, onClose }: AddCellModalProps) {
           ))}
         </div>
         <p className="picker-hint">
-          <kbd>↑↓</kbd> choose · <kbd>↵</kbd> add · <kbd>esc</kbd> close
+          <kbd>↑↓</kbd> choose · <kbd>↵</kbd> add · <kbd>esc</kbd> close · change the type later
+          from the cell header
         </p>
       </div>
     </div>

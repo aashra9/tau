@@ -160,6 +160,21 @@ export function handleNewline(state: EditorState, kind: CellKind): EditorEdit | 
   }
 
   const trimmed = line.trimEnd();
+
+  if (kind === 'latex') {
+    const begin = line.match(/\\begin\{([^}]+)\}\s*$/);
+    if (begin) {
+      const env = begin[1];
+      const inner = `\n${indent}  `;
+      const outer = `\n${indent}\\end{${env}}`;
+      return {
+        value: value.slice(0, start) + inner + outer + value.slice(end),
+        start: start + inner.length,
+        end: start + inner.length,
+      };
+    }
+  }
+
   let extra = '';
   if (/[([{]$/.test(trimmed)) {
     extra = '  ';
