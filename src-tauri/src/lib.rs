@@ -546,10 +546,14 @@ for _line in _requests:
 /// length-prefixed (`TAU <id> <bytes>`) so the driver needs no JSON library;
 /// responses are one JSON line with escaped stdout/stderr.
 const JULIA_DRIVER: &str = r#"
+using Base64
+
 const TAU_IN = stdin
 const TAU_OUT = stdout
 const TAU_ERR = stderr
 const TAU_MAX_CAPTURE = 2_000_000
+const TAU_SHOW_VALUES = get(ENV, "TAU_SHOW_VALUES", "0") == "1"
+const TAU_WRITE_LOCK = ReentrantLock()
 # User code must not consume the protocol stream.
 redirect_stdin(devnull)
 
@@ -575,32 +579,91 @@ function tau_json_string(text::AbstractString)
     String(take!(io))
 end
 
-function tau_respond(id::AbstractString, ok::Bool, out::AbstractString, err::AbstractString)
+function tau_respond(id::AbstractString, ok::Bool, out::AbstractString, err::AbstractString, displays)
     println(
         TAU_OUT,
         "{\"id\":\"", id, "\",\"ok\":", ok ? "true" : "false",
         ",\"stdout\":", tau_json_string(out),
-        ",\"stderr\":", tau_json_string(err), "}",
+        ",\"stderr\":", tau_json_string(err),
+        ",\"displays\":", tau_displays_json(displays), "}",
     )
     flush(TAU_OUT)
 end
 
-# Keep reading so the writer never blocks, but stop storing past the cap.
-function tau_read_capped(stream)
-    buffer = IOBuffer()
-    while !eof(stream)
-        data = readavailable(stream)
-        room = TAU_MAX_CAPTURE - position(buffer)
-        room > 0 && write(buffer, data[1:min(length(data), room)])
-    end
-    String(take!(buffer))
+struct TauDisplay <: AbstractDisplay end
+const TAU_DISPLAYS = Tuple{String, String}[]
+
+function tau_push_display(mime::String, bytes::Vector{UInt8})
+    data = startswith(mime, "text/") ? String(copy(bytes)) : base64encode(bytes)
+    push!(TAU_DISPLAYS, (mime, data))
 end
 
-# Like tau_read_capped, but stops at a marker instead of waiting for EOF:
-# precompilation subprocesses can inherit the pipe and keep it open.
-function tau_read_until(stream, marker::Vector{UInt8})
+function Base.display(::TauDisplay, x)
+    for mime in ("text/latex", "image/png", "image/svg+xml", "text/html")
+        if showable(mime, x)
+            io = IOBuffer()
+            try
+                show(io, MIME(mime), x)
+                tau_push_display(mime, take!(io))
+                return
+            catch
+            end
+        end
+    end
+    if showable("text/plain", x)
+        show(stdout, MIME("text/plain"), x)
+        println(stdout)
+    end
+end
+
+pushdisplay(TauDisplay())
+
+function tau_displays_json(displays)
+    io = IOBuffer()
+    print(io, '[')
+    for (index, (mime, data)) in enumerate(displays)
+        index > 1 && print(io, ',')
+        print(io, "{\"mime\":", tau_json_string(mime), ",\"data\":", tau_json_string(data), "}")
+    end
+    print(io, ']')
+    String(take!(io))
+end
+
+# Keep reading so the writer never blocks, but stop storing past the cap.
+function tau_store(buffer, data)
+    room = TAU_MAX_CAPTURE - position(buffer)
+    room > 0 && write(buffer, data[1:min(length(data), room)])
+end
+
+# Forward complete lines to the UI as they arrive, so long cells feel live.
+function tau_emit_partial(id::AbstractString, name::AbstractString, text::AbstractString)
+    isempty(text) && return
+    lock(TAU_WRITE_LOCK) do
+        println(
+            TAU_OUT,
+            "{\"id\":\"", id, "\",\"partial\":true,\"stream\":\"", name,
+            "\",\"text\":", tau_json_string(text), "}",
+        )
+        flush(TAU_OUT)
+    end
+end
+
+function tau_feed_lines!(line, bytes, id, name)
+    for byte in bytes
+        push!(line, byte)
+        if byte == 0x0A
+            tau_emit_partial(id, name, String(copy(line)))
+            empty!(line)
+        end
+    end
+end
+
+# Stops at a marker instead of waiting for EOF: precompilation subprocesses
+# can inherit the pipe and keep it open.
+function tau_read_until(stream, marker::Vector{UInt8}, id, name)
     buffer = IOBuffer()
     pending = UInt8[]
+    line = UInt8[]
     while true
         data = readavailable(stream)
         isempty(data) && break
@@ -608,31 +671,38 @@ function tau_read_until(stream, marker::Vector{UInt8})
         index = findfirst(marker, pending)
         if index !== nothing
             stop = first(index) - 1
-            room = TAU_MAX_CAPTURE - position(buffer)
-            room > 0 && write(buffer, pending[1:min(stop, room)])
+            tau_feed_lines!(line, pending[1:stop], id, name)
+            tau_store(buffer, pending[1:stop])
             break
         end
         # Keep a tail in case the marker spans two reads.
         keep = min(length(pending), length(marker) - 1)
         emit = length(pending) - keep
         if emit > 0
-            room = TAU_MAX_CAPTURE - position(buffer)
-            room > 0 && write(buffer, pending[1:min(emit, room)])
+            tau_feed_lines!(line, pending[1:emit], id, name)
+            tau_store(buffer, pending[1:emit])
             deleteat!(pending, 1:emit)
         end
     end
+    isempty(line) || tau_emit_partial(id, name, String(copy(line)))
     String(take!(buffer))
 end
 
 function tau_run_cell(id::AbstractString, code::AbstractString)
+    empty!(TAU_DISPLAYS)
     marker = collect(codeunits("TAU_END_$(time_ns())"))
     out_read, out_write = redirect_stdout()
     err_read, err_write = redirect_stderr()
-    out_task = @async tau_read_until(out_read, marker)
-    err_task = @async tau_read_until(err_read, marker)
+    out_task = @async tau_read_until(out_read, marker, id, "stdout")
+    err_task = @async tau_read_until(err_read, marker, id, "stderr")
     ok = true
     try
-        Base.include_string(Main, code, "<tau cell>")
+        value = Base.include_string(Main, code, "<tau cell>")
+        if TAU_SHOW_VALUES && value !== nothing
+            # The value's show methods were defined in this cell; bypass the
+            # driver frame's older world age.
+            Base.invokelatest(display, TauDisplay(), value)
+        end
     catch exception
         ok = false
         showerror(stderr, exception, catch_backtrace())
@@ -645,7 +715,7 @@ function tau_run_cell(id::AbstractString, code::AbstractString)
         close(out_write)
         close(err_write)
     end
-    tau_respond(id, ok, fetch(out_task), fetch(err_task))
+    tau_respond(id, ok, fetch(out_task), fetch(err_task), TAU_DISPLAYS)
 end
 
 function tau_main()
@@ -950,6 +1020,7 @@ fn spawn_kernel(
     language: &str,
     executable: &str,
     restricted: Option<bool>,
+    show_values: bool,
 ) -> Result<Kernel, String> {
     let mut command = command(executable);
     match language {
@@ -958,6 +1029,7 @@ fn spawn_kernel(
             command.args(["-python", "-u", "-c", &driver]);
         }
         "julia" => {
+            command.env("TAU_SHOW_VALUES", if show_values { "1" } else { "0" });
             command.args(["--startup-file=no", "--history-file=no", "-e", JULIA_DRIVER]);
         }
         _ => {
@@ -1057,6 +1129,7 @@ fn run_in_kernel(
     code: &str,
     limit: Duration,
     context: RunContext<'_>,
+    show_values: bool,
 ) -> Result<RunResult, String> {
     let RunContext {
         run_id,
@@ -1070,7 +1143,12 @@ fn run_in_kernel(
         match kernels.get(key) {
             Some((kernel, _, _)) => kernel.clone(),
             None => {
-                let kernel = Arc::new(Mutex::new(spawn_kernel(language, executable, restricted)?));
+                let kernel = Arc::new(Mutex::new(spawn_kernel(
+                    language,
+                    executable,
+                    restricted,
+                    show_values,
+                )?));
                 let child = kernel
                     .lock()
                     .map_err(|_| "The code session is unavailable".to_string())?
@@ -1246,6 +1324,32 @@ fn reset_kernels() {
     }
 }
 
+/// Stop the sessions for one runtime in one notebook session.
+#[tauri::command]
+fn reset_runtime(session: String, runtime: String) {
+    let prefix = format!("{session}:{runtime}:");
+    let entries: Vec<KernelEntry> = KERNELS
+        .lock()
+        .map(|mut kernels| {
+            let stale: Vec<String> = kernels
+                .keys()
+                .filter(|key| key.starts_with(&prefix))
+                .cloned()
+                .collect();
+            stale
+                .into_iter()
+                .filter_map(|key| kernels.remove(&key))
+                .collect()
+        })
+        .unwrap_or_default();
+    for (_, child, _) in entries {
+        if let Ok(mut child) = child.lock() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    }
+}
+
 /// Stop a running cell by the run id the frontend passed to its run command.
 #[tauri::command]
 fn cancel_run(run_id: String) -> bool {
@@ -1311,6 +1415,7 @@ fn run_sage(
             app: Some(&app),
             restricted,
         },
+        false,
     )
     .map_err(|error| {
         format!(
@@ -1348,6 +1453,7 @@ fn run_python(
             app: Some(&app),
             restricted,
         },
+        false,
     )
     .map_err(|error| {
         format!(
@@ -1726,16 +1832,21 @@ fn run_in_lean_session(
 
     let was_cancelled = cancelled.load(Ordering::SeqCst);
     if done && !was_cancelled {
+        let goals = request_lean_goals(&mut kernel, &uri, code);
         let diagnostics = diagnostics.unwrap_or_default();
         let success = !diagnostics
             .iter()
             .any(|diagnostic| diagnostic["severity"].as_i64() == Some(1));
-        return Ok(RunResult::new(
-            format_lean_diagnostics(&diagnostics, &path),
-            server_messages,
-            success,
-            false,
-        ));
+        let mut output = format_lean_diagnostics(&diagnostics, &path);
+        if let Some(goals) = goals {
+            if !goals.trim().is_empty() {
+                output.push_str(&goals);
+                if !output.ends_with('\n') {
+                    output.push('\n');
+                }
+            }
+        }
+        return Ok(RunResult::new(output, server_messages, success, false));
     }
 
     kill_kernel(&kernel);
@@ -1765,6 +1876,52 @@ fn run_in_lean_session(
     let mut result = RunResult::new(String::new(), stderr, false, timed_out);
     result.cancelled = was_cancelled;
     Ok(result)
+}
+
+/// Ask the server for the proof state at the end of the cell. Returns the
+/// rendered goals when any remain.
+fn request_lean_goals(kernel: &mut Kernel, uri: &str, code: &str) -> Option<String> {
+    let line = code.lines().count().saturating_sub(1);
+    let character = code.lines().last().unwrap_or("").chars().count();
+    let id = KERNEL_REQUESTS.fetch_add(1, Ordering::Relaxed) as i64;
+    let request = serde_json::json!({
+        "jsonrpc": "2.0",
+        "id": id,
+        "method": "$/lean/plainGoal",
+        "params": {
+            "textDocument": { "uri": uri },
+            "position": { "line": line, "character": character }
+        }
+    });
+    write_lsp(&mut kernel.stdin, &request).ok()?;
+    let deadline = Instant::now() + Duration::from_secs(1);
+    loop {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            return None;
+        }
+        match kernel.lines.recv_timeout(remaining) {
+            Ok(line) => {
+                let Ok(message) = serde_json::from_str::<serde_json::Value>(&line) else {
+                    continue;
+                };
+                if message["id"].as_i64() == Some(id) {
+                    return message["result"]["rendered"].as_str().map(str::to_string);
+                }
+                if let Some(request_id) = message.get("id") {
+                    if message.get("method").is_some() {
+                        let reply = serde_json::json!({
+                            "jsonrpc": "2.0",
+                            "id": request_id,
+                            "result": serde_json::Value::Null
+                        });
+                        let _ = write_lsp(&mut kernel.stdin, &reply);
+                    }
+                }
+            }
+            Err(_) => return None,
+        }
+    }
 }
 
 #[tauri::command]
@@ -1847,14 +2004,18 @@ fn run_macaulay2(
     session: Option<String>,
     app: tauri::AppHandle,
     restricted: Option<bool>,
+    show_values: Option<bool>,
 ) -> Result<RunResult, String> {
     let bin = resolve_executable(executable, "M2");
     check_executable(&bin)?;
+    let display = show_values.unwrap_or(false);
+    // The display mode changes the session setup, so it is part of the key.
     let key = format!(
-        "{}:macaulay2:{}:{}",
+        "{}:macaulay2:{}:{}:{}",
         session.as_deref().unwrap_or("default"),
         bin,
-        restricted.unwrap_or(false)
+        restricted.unwrap_or(false),
+        display
     );
     run_in_raw_session(
         &key,
@@ -1866,7 +2027,11 @@ fn run_macaulay2(
             app: Some(&app),
             restricted,
         },
-        &MACAULAY2_SESSION,
+        if display {
+            &MACAULAY2_REPL_SESSION
+        } else {
+            &MACAULAY2_SESSION
+        },
     )
     .map_err(|error| {
         format!(
@@ -1921,16 +2086,20 @@ fn run_oscar(
     session: Option<String>,
     app: tauri::AppHandle,
     restricted: Option<bool>,
+    show_values: Option<bool>,
 ) -> Result<RunResult, String> {
     let bin = resolve_executable(executable, "julia");
     check_executable(&bin)?;
+    let display = show_values.unwrap_or(false);
     // Oscar is Julia code. A persistent session keeps loaded packages and
     // definitions alive instead of paying Julia's startup cost on every run.
+    // The display mode is part of the key because it is fixed at spawn time.
     let key = format!(
-        "{}:julia:{}:{}",
+        "{}:julia:{}:{}:{}",
         session.as_deref().unwrap_or("default"),
         bin,
-        restricted.unwrap_or(false)
+        restricted.unwrap_or(false),
+        display
     );
     run_in_kernel(
         &key,
@@ -1943,6 +2112,7 @@ fn run_oscar(
             app: Some(&app),
             restricted,
         },
+        display,
     )
     .map_err(|error| {
         format!(
@@ -2020,13 +2190,54 @@ fn macaulay2_clean(output: &str, request: &str) -> String {
     kept.join("\n").trim().to_string()
 }
 
+/// Z3 prints models as nested S-expressions; append a readable summary.
+fn z3_clean(output: &str, _request: &str) -> String {
+    let mut summary = String::new();
+    let mut lines = output.lines();
+    while let Some(line) = lines.next() {
+        let trimmed = line.trim();
+        let Some(rest) = trimmed.strip_prefix("(define-fun ") else {
+            continue;
+        };
+        let mut parts = rest.split_whitespace();
+        let name = parts.next().unwrap_or("");
+        if parts.next() != Some("()") {
+            continue;
+        }
+        let _sort = parts.next();
+        let mut value: String = parts.collect::<Vec<_>>().join(" ");
+        value = value.trim_end_matches(')').trim().to_string();
+        let mut depth =
+            trimmed.matches('(').count() as i32 - trimmed.matches(')').count() as i32;
+        while depth > 0 {
+            let Some(next) = lines.next() else { break };
+            depth += next.matches('(').count() as i32 - next.matches(')').count() as i32;
+            let piece = next.trim().trim_end_matches(')').trim();
+            if !piece.is_empty() {
+                if !value.is_empty() {
+                    value.push(' ');
+                }
+                value.push_str(piece);
+            }
+        }
+        if !name.is_empty() && !value.is_empty() {
+            summary.push_str(&format!("{name} = {value}\n"));
+        }
+    }
+    if summary.is_empty() {
+        output.to_string()
+    } else {
+        format!("{output}\nModel:\n{summary}")
+    }
+}
+
 const Z3_SESSION: RawSessionSpec = RawSessionSpec {
     args: &["-in", "-smt2"],
     label: "Z3",
     setup: None,
     sentinel: z3_sentinel,
     failed: z3_failed,
-    clean: identity_clean,
+    clean: z3_clean,
 };
 
 const POLYMAKE_SESSION: RawSessionSpec = RawSessionSpec {
@@ -2055,6 +2266,33 @@ const MACAULAY2_SESSION: RawSessionSpec = RawSessionSpec {
     sentinel: macaulay2_sentinel,
     failed: macaulay2_failed,
     clean: macaulay2_clean,
+};
+
+/// Only drop echoed input: the user asked to see expression values.
+fn macaulay2_echo_clean(output: &str, request: &str) -> String {
+    let echoed: std::collections::HashSet<&str> = request.lines().map(str::trim_end).collect();
+    output
+        .lines()
+        .filter(|line| !echoed.contains(line.trim_end()))
+        .collect::<Vec<_>>()
+        .join("\n")
+        .trim()
+        .to_string()
+}
+
+const MACAULAY2_REPL_SESSION: RawSessionSpec = RawSessionSpec {
+    args: &[
+        "--silent",
+        "--no-prompts",
+        "-q",
+        "--no-readline",
+        "--no-debug",
+    ],
+    label: "Macaulay2",
+    setup: None,
+    sentinel: macaulay2_sentinel,
+    failed: macaulay2_failed,
+    clean: macaulay2_echo_clean,
 };
 
 /// Run code in a persistent line-oriented process so state carries over
@@ -2144,6 +2382,7 @@ fn run_in_raw_session(
 
     let started = Instant::now();
     let mut output = String::new();
+    let mut truncated = false;
     let mut completed = false;
     let mut timed_out = false;
     loop {
@@ -2161,8 +2400,31 @@ fn run_in_raw_session(
                 if let Some(app) = app {
                     emit_run_output(app, run_id, "stdout", &format!("{line}\n"));
                 }
-                output.push_str(&line);
-                output.push('\n');
+                if !truncated {
+                    if output.len() + line.len() + 1 > MAX_OUTPUT_BYTES {
+                        truncated = true;
+                        // Make room for the marker even when the buffer is
+                        // already close to the limit.
+                        let keep = MAX_OUTPUT_BYTES.saturating_sub(OUTPUT_TRUNCATED_MARKER.len());
+                        if output.len() > keep {
+                            let mut cut = keep;
+                            while cut > 0 && !output.is_char_boundary(cut) {
+                                cut -= 1;
+                            }
+                            output.truncate(cut);
+                        }
+                        let room = keep.saturating_sub(output.len());
+                        let mut cut = room.min(line.len());
+                        while cut > 0 && !line.is_char_boundary(cut) {
+                            cut -= 1;
+                        }
+                        output.push_str(&line[..cut]);
+                        output.push_str(&String::from_utf8_lossy(OUTPUT_TRUNCATED_MARKER));
+                    } else {
+                        output.push_str(&line);
+                        output.push('\n');
+                    }
+                }
             }
             Err(RecvTimeoutError::Timeout) => {
                 timed_out = true;
@@ -2711,6 +2973,7 @@ pub fn run() {
             compile_latex,
             cancel_run,
             reset_kernels,
+            reset_runtime,
             check_tools,
             read_document,
             write_document,
@@ -2805,6 +3068,7 @@ mod tests {
                 app: None,
                 restricted: None,
             },
+            false,
         )
         .expect("first run should start the session");
         assert!(first.success, "{}", first.stderr);
@@ -2820,6 +3084,7 @@ mod tests {
                 app: None,
                 restricted: None,
             },
+            false,
         )
         .expect("second run should reuse the session");
         assert!(second.success, "{}", second.stderr);
@@ -2845,6 +3110,7 @@ mod tests {
                 app: None,
                 restricted: None,
             },
+            false,
         )
         .expect("timeout should still return a result");
         assert!(result.timed_out);
@@ -3063,6 +3329,7 @@ mod tests {
                 app: None,
                 restricted: None,
             },
+            false,
         )
         .expect("julia should start");
         assert!(first.success, "{}", first.stderr);
@@ -3077,11 +3344,153 @@ mod tests {
                 app: None,
                 restricted: None,
             },
+            false,
         )
         .expect("julia should respond");
         stop_test_kernel(&key);
         assert!(second.success, "{}", second.stderr);
         assert!(second.stdout.contains("83"), "{}", second.stdout);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn caps_raw_session_output() {
+        let key = format!("test-output-cap-{}", std::process::id());
+        let spec = RawSessionSpec {
+            args: &["-c", "yes tau | head -c 3000000; echo TAU_DONE_TEST"],
+            label: "Test",
+            setup: None,
+            sentinel: |_| "TAU_DONE_TEST".to_string(),
+            failed: |_| false,
+            clean: identity_clean,
+        };
+        let result = run_in_raw_session(
+            &key,
+            "/bin/sh",
+            "",
+            Duration::from_secs(30),
+            RunContext {
+                run_id: None,
+                app: None,
+                restricted: None,
+            },
+            &spec,
+        )
+        .expect("test session should run");
+        stop_test_kernel(&key);
+        assert!(
+            result.stdout.len() <= MAX_OUTPUT_BYTES,
+            "len {}",
+            result.stdout.len()
+        );
+        assert!(
+            result.stdout.ends_with("[output truncated at 2 MB]\n"),
+            "tail {:?}",
+            &result.stdout[result.stdout.len().saturating_sub(80)..]
+        );
+    }
+
+    #[test]
+    fn formats_z3_models_readably() {
+        let output =
+            "sat\n(\n  (define-fun x () Int\n    6)\n  (define-fun y () Int\n    4)\n)\n";
+        let cleaned = z3_clean(output, "");
+        assert!(cleaned.contains("x = 6"), "{cleaned}");
+        assert!(cleaned.contains("y = 4"), "{cleaned}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn reset_runtime_stops_only_that_runtime() {
+        if !runtime_available("julia") || !runtime_available("z3") {
+            return;
+        }
+        let session = format!("test-reset-{}", std::process::id());
+        let julia_key = format!("{session}:julia:test");
+        let z3_key = format!("{session}:z3:test");
+        run_in_kernel(
+            &julia_key,
+            "julia",
+            "julia",
+            "x = 1",
+            Duration::from_secs(30),
+            RunContext {
+                run_id: None,
+                app: None,
+                restricted: None,
+            },
+            false,
+        )
+        .expect("julia should start");
+        run_in_raw_session(
+            &z3_key,
+            "z3",
+            "(declare-const x Int)",
+            Duration::from_secs(30),
+            RunContext {
+                run_id: None,
+                app: None,
+                restricted: None,
+            },
+            &Z3_SESSION,
+        )
+        .expect("z3 should start");
+
+        reset_runtime(session.clone(), "julia".to_string());
+        let remaining: Vec<String> = KERNELS
+            .lock()
+            .map(|kernels| kernels.keys().cloned().collect())
+            .unwrap_or_default();
+        assert!(!remaining.contains(&julia_key), "{remaining:?}");
+        assert!(remaining.contains(&z3_key), "{remaining:?}");
+
+        reset_runtime(session, "z3".to_string());
+        let remaining: Vec<String> = KERNELS
+            .lock()
+            .map(|kernels| kernels.keys().cloned().collect())
+            .unwrap_or_default();
+        assert!(!remaining.contains(&z3_key), "{remaining:?}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn julia_session_returns_rich_displays() {
+        if !runtime_available("julia") {
+            return;
+        }
+        let key = format!("test-julia-display-{}", std::process::id());
+        let code = r#"struct TauRich end
+Base.show(io::IO, ::MIME"text/latex", ::TauRich) = print(io, "x^2")
+TauRich()"#;
+        let result = run_in_kernel(
+            &key,
+            "julia",
+            "julia",
+            code,
+            Duration::from_secs(60),
+            RunContext {
+                run_id: None,
+                app: None,
+                restricted: None,
+            },
+            true,
+        )
+        .expect("julia should run");
+        stop_test_kernel(&key);
+        assert!(result.success, "{}", result.stderr);
+        assert!(
+            result
+                .displays
+                .iter()
+                .any(|display| display.mime == "text/latex" && display.data == "x^2"),
+            "displays: {}",
+            result
+                .displays
+                .iter()
+                .map(|display| display.mime.as_str())
+                .collect::<Vec<_>>()
+                .join(", ")
+        );
     }
 
     #[cfg(unix)]
@@ -3144,12 +3553,26 @@ mod tests {
             },
         )
         .expect("lean should report the error");
+        let pending = run_in_lean_session(
+            &key,
+            "lean",
+            None,
+            "def x := 41\nexample : 1 = 2 := by",
+            Duration::from_secs(60),
+            RunContext {
+                run_id: None,
+                app: None,
+                restricted: None,
+            },
+        )
+        .expect("lean should report goals");
         assert_eq!(
             session_pid(&key),
             pid_after_first,
             "the Lean server should be reused"
         );
         stop_test_kernel(&key);
+        assert!(pending.stdout.contains("1 = 2"), "{}", pending.stdout);
         assert!(
             second.success,
             "stdout: {:?} stderr: {:?}",
@@ -3256,6 +3679,7 @@ mod tests {
                 app: None,
                 restricted: None,
             },
+            false,
         )
         .expect("sage should run");
         stop_test_kernel(key);

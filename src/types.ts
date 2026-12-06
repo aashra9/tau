@@ -80,6 +80,8 @@ export interface RuntimeSettings {
   timeoutSecs: number;
   /** macOS: deny network access to code cells (best-effort sandbox). */
   restrictedNetwork: boolean;
+  /** Show the value of the last expression in Macaulay2 and Oscar cells. */
+  showValues: boolean;
 }
 
 export type NoticeTone = 'info' | 'success' | 'error';

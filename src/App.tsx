@@ -100,6 +100,17 @@ import type {
 
 const IN_TAURI = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
 
+/** Which backend session each executable cell kind uses. */
+const SESSION_RUNTIMES: Partial<Record<CellKind, { runtime: string; label: string }>> = {
+  sage: { runtime: 'sage', label: 'SageMath' },
+  python: { runtime: 'python', label: 'Python' },
+  macaulay2: { runtime: 'macaulay2', label: 'Macaulay2' },
+  polymake: { runtime: 'polymake', label: 'Polymake' },
+  oscar: { runtime: 'julia', label: 'Oscar' },
+  z3: { runtime: 'z3', label: 'Z3' },
+  lean: { runtime: 'lean', label: 'Lean' },
+};
+
 function downloadFile(name: string, text: string, type = 'application/json') {
   const blob = new Blob([text], { type });
   const url = URL.createObjectURL(blob);
@@ -699,6 +710,7 @@ export default function App() {
             runId,
             session,
             restricted: settings.restrictedNetwork,
+            showValues: settings.showValues,
           });
         } else if (cell.kind === 'polymake') {
           result = await invoke<RunResult>('run_polymake', {
@@ -717,6 +729,7 @@ export default function App() {
             runId,
             session,
             restricted: settings.restrictedNetwork,
+            showValues: settings.showValues,
           });
         } else if (cell.kind === 'z3') {
           result = await invoke<RunResult>('run_z3', {
@@ -1655,6 +1668,37 @@ export default function App() {
     }
   }, []);
 
+  const restartRuntime = useCallback(async (runtime: string, label: string) => {
+    if (!IN_TAURI) {
+      setNotice({ message: 'Code sessions are only available in the desktop app', tone: 'info' });
+      return;
+    }
+    const session = sessionRef.current;
+    try {
+      await invoke('reset_runtime', { session, runtime });
+      if (sessionRef.current !== session) return;
+      const ids = new Set(
+        docRef.current.cells
+          .filter((cell) => SESSION_RUNTIMES[cell.kind]?.runtime === runtime)
+          .map((cell) => cell.id),
+      );
+      const nextSources = { ...runSourcesRef.current };
+      for (const id of ids) delete nextSources[id];
+      runSourcesRef.current = nextSources;
+      setRunSources(nextSources);
+      // Status is transient, so this does not mark the notebook dirty.
+      setDoc((current) => ({
+        ...current,
+        cells: current.cells.map((cell) =>
+          ids.has(cell.id) ? { ...cell, status: undefined } : cell,
+        ),
+      }));
+      setNotice({ message: `${label} session restarted`, tone: 'info' });
+    } catch (error) {
+      setNotice({ message: `Could not restart ${label}: ${error}`, tone: 'error' });
+    }
+  }, []);
+
   // Stable callbacks keep memoized cells from re-rendering while output streams.
   const handleRunCell = useCallback((cell: Cell) => void runCell(cell), [runCell]);
   const handleCancelCell = useCallback((cell: Cell) => void cancelCell(cell), [cancelCell]);
@@ -1900,6 +1944,14 @@ export default function App() {
     ['Lean 4', tools.lean],
     ['LaTeX', tools.pdflatex],
   ] as const;
+  const sessionRuntimes = useMemo(() => {
+    const present = new Map<string, string>();
+    for (const cell of doc.cells) {
+      const entry = SESSION_RUNTIMES[cell.kind];
+      if (entry) present.set(entry.runtime, entry.label);
+    }
+    return [...present.entries()];
+  }, [doc.cells]);
   const nextTheme = theme === 'dark' ? 'light' : 'dark';
   const hasLatex = doc.cells.some((cell) => cell.kind === 'latex');
   const runnableCount = doc.cells.filter(isRunnableCell).length;
@@ -1993,6 +2045,14 @@ export default function App() {
       icon: <RotateCcw size={13} />,
       run: () => void restartSession(),
     },
+    ...sessionRuntimes.map(([runtime, label]) => ({
+      id: `restart-${runtime}`,
+      label: `Restart ${label} session`,
+      group: 'Notebook',
+      keywords: 'kernel memory reset clear',
+      icon: <RotateCcw size={13} />,
+      run: () => void restartRuntime(runtime, label),
+    })),
     {
       id: 'toggle-autosave',
       label: autoSave ? 'Disable autosave' : 'Enable autosave',

@@ -351,7 +351,7 @@ lake build
 
 Each executable cell has its own output card showing stdout and stderr, the run state, and a copy button. Output is streamed while the cell runs, and the elapsed timer updates live. Outputs are stored with the document when you save; restored outputs are marked **previous session** until the cell runs again. If a run times out, the output explains that the process was stopped.
 
-Output tools: copy, toggle line wrapping, expand/collapse long output, and clear. In the header, **Changed** means the cell was edited since its last run, and **Stale** means an earlier cell in the same session changed after this one ran. **Restart session** in the status bar clears Python, SageMath, Macaulay2, Polymake, Oscar, Z3, and Lean memory.
+Output tools: copy, toggle line wrapping, expand/collapse long output, and clear. In the header, **Changed** means the cell was edited since its last run, and **Stale** means an earlier cell in the same session changed after this one ran. **Restart session** in the status bar clears Python, SageMath, Macaulay2, Polymake, Oscar, Z3, and Lean memory. The command palette also offers **Restart <runtime> session** to reset just one runtime.
 
 ---
 
@@ -371,6 +371,7 @@ Open Settings from **Runtime settings** in the left pane.
 | **Lean project directory** | Optional Lake project directory | `/Users/you/mathlib-project` |
 | **LaTeX engine** | `pdflatex` command or full path | `pdflatex`, `/Library/TeX/texbin/pdflatex` |
 | **Execution timeout** | Seconds before a subprocess is stopped | `120` default, `3600` maximum |
+| **Show expression values** | Display the last value in Macaulay2 and Oscar cells | Off by default |
 | **Restricted mode** | macOS: deny network access to code cells | Off by default |
 
 Tau probes each executable with `--version` and shows **Detected** or **Not detected**, plus the version and resolved path. It also checks the configured Lean project for Mathlib at `<project>/.lake/packages/mathlib` and shows a **Mathlib project** status. **Recheck runtimes** probes again, and **Copy diagnostics** in the palette copies a support report.

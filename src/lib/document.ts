@@ -65,6 +65,7 @@ export const DEFAULT_SETTINGS: RuntimeSettings = {
   leanProject: '',
   timeoutSecs: 120,
   restrictedNetwork: false,
+  showValues: false,
 };
 
 const SETTINGS_KEY = STORAGE_KEYS.runtimeSettings;
@@ -338,6 +339,7 @@ export function loadSettings(): RuntimeSettings {
       leanProject: typeof parsed.leanProject === 'string' ? parsed.leanProject : '',
       timeoutSecs: normalizeTimeout(parsed.timeoutSecs),
       restrictedNetwork: parsed.restrictedNetwork === true,
+      showValues: parsed.showValues === true,
     };
   } catch {
     return { ...DEFAULT_SETTINGS };

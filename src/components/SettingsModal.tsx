@@ -353,6 +353,19 @@ export function SettingsModal({
               <label className="check-row">
                 <input
                   type="checkbox"
+                  checked={settings.showValues}
+                  onChange={(event) => onChange({ showValues: event.target.checked })}
+                />
+                Show expression values in Macaulay2 and Oscar cells
+              </label>
+              <p className="hint">
+                When off, those cells show only what they print explicitly (`print` or `&lt;&lt;`).
+                Z3 always prints the solver’s responses.
+              </p>
+
+              <label className="check-row">
+                <input
+                  type="checkbox"
                   checked={settings.restrictedNetwork}
                   onChange={(event) =>
                     onChange({ restrictedNetwork: event.target.checked })
