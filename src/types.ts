@@ -1,4 +1,12 @@
-export type CellKind = 'text' | 'markdown' | 'latex' | 'sage' | 'python' | 'lean';
+export type CellKind =
+  | 'text'
+  | 'markdown'
+  | 'latex'
+  | 'sage'
+  | 'python'
+  | 'macaulay2'
+  | 'polymake'
+  | 'lean';
 
 export type CellStatus = 'ok' | 'error' | 'running';
 
@@ -36,6 +44,8 @@ export interface RunResult {
 export interface ToolStatus {
   sage: boolean;
   python: boolean;
+  macaulay2: boolean;
+  polymake: boolean;
   lean: boolean;
   mathlib: boolean;
   pdflatex: boolean;
@@ -46,6 +56,8 @@ export interface ToolStatus {
 export interface RuntimeSettings {
   sagePath: string;
   pythonPath: string;
+  macaulay2Path: string;
+  polymakePath: string;
   leanPath: string;
   latexPath: string;
   leanProject: string;

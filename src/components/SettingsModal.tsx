@@ -171,6 +171,18 @@ export function SettingsModal({
                 onChange={(pythonPath) => onChange({ pythonPath })}
               />
               <PathField
+                label="Macaulay2 executable"
+                value={settings.macaulay2Path}
+                placeholder="/opt/homebrew/bin/M2"
+                onChange={(macaulay2Path) => onChange({ macaulay2Path })}
+              />
+              <PathField
+                label="Polymake executable"
+                value={settings.polymakePath}
+                placeholder="/opt/homebrew/bin/polymake"
+                onChange={(polymakePath) => onChange({ polymakePath })}
+              />
+              <PathField
                 label="Lean executable"
                 value={settings.leanPath}
                 placeholder="/Users/you/.elan/bin/lean"
@@ -195,6 +207,18 @@ export function SettingsModal({
                   available={tools.python}
                   detail={tools.versions?.python}
                   hint={tools.paths?.python}
+                />
+                <ToolState
+                  label="Macaulay2"
+                  available={tools.macaulay2}
+                  detail={tools.versions?.macaulay2}
+                  hint={tools.paths?.macaulay2}
+                />
+                <ToolState
+                  label="Polymake"
+                  available={tools.polymake}
+                  detail={tools.versions?.polymake}
+                  hint={tools.paths?.polymake}
                 />
                 <ToolState
                   label="Lean"
@@ -279,8 +303,9 @@ export function SettingsModal({
                 />
               </label>
               <p className="hint">
-                Every SageMath, Python, Lean, and LaTeX subprocess is stopped after this many
-                seconds. Individual cells can also be cancelled while they run.
+                Every SageMath, Python, Macaulay2, Polymake, Lean, and LaTeX subprocess is
+                stopped after this many seconds. Individual cells can also be cancelled while
+                they run.
               </p>
 
               <label>

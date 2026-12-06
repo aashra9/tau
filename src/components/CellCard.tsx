@@ -45,7 +45,7 @@ import { diagnosticOffset, parseLeanDiagnostics } from '../lib/lean';
 import { loadPreference, savePreference } from '../lib/preferences';
 import { STORAGE_KEYS } from '../lib/storageKeys';
 import { cellToMarkdown } from '../lib/exportMarkdown';
-import { runMarkLabel, type RunMark } from '../lib/runState';
+import { isRunnableCell, runMarkLabel, type RunMark } from '../lib/runState';
 import {
   continueMarkdownList,
   handleBackspacePair,
@@ -179,7 +179,7 @@ function CellCardComponent({
     timer: number | null;
   } | null>(null);
 
-  const executable = cell.kind === 'sage' || cell.kind === 'python' || cell.kind === 'lean';
+  const executable = isRunnableCell(cell);
   const previewable = cell.kind === 'markdown' || cell.kind === 'latex';
   const awaitingOutput =
     (executable || cell.kind === 'latex') && cell.output === undefined && !busy;

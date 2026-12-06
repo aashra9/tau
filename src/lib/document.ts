@@ -7,6 +7,8 @@ export const CELL_KINDS: readonly CellKind[] = [
   'latex',
   'sage',
   'python',
+  'macaulay2',
+  'polymake',
   'lean',
 ];
 
@@ -16,6 +18,8 @@ export const CELL_LABELS: Record<CellKind, string> = {
   latex: 'LaTeX',
   sage: 'SageMath',
   python: 'Python',
+  macaulay2: 'Macaulay2',
+  polymake: 'Polymake',
   lean: 'Lean 4',
 };
 
@@ -25,6 +29,8 @@ const CELL_EDITOR_LABELS: Record<CellKind, string> = {
   latex: 'LaTeX',
   sage: 'SageMath · Python',
   python: 'Python 3',
+  macaulay2: 'Macaulay2',
+  polymake: 'Polymake',
   lean: 'Lean 4',
 };
 
@@ -34,12 +40,16 @@ const DEFAULT_SOURCES: Record<CellKind, string> = {
   latex: '\\[ a^2 + b^2 = c^2 \\]',
   sage: 'print(2 + 2)',
   python: 'from fractions import Fraction\n\nprint(Fraction(1, 2) + Fraction(1, 3))',
+  macaulay2: 'R = QQ[x,y]\nI = ideal(x^2 - y, y^3)\n<< "Ideal: " << I << endl',
+  polymake: '$c = cube(3);\nprint $c->FACETS;',
   lean: 'example (n : Nat) : n + 0 = n := rfl',
 };
 
 export const DEFAULT_SETTINGS: RuntimeSettings = {
   sagePath: 'sage',
   pythonPath: 'python3',
+  macaulay2Path: 'M2',
+  polymakePath: 'polymake',
   leanPath: 'lean',
   latexPath: 'pdflatex',
   leanProject: '',
@@ -267,6 +277,14 @@ export function loadSettings(): RuntimeSettings {
         typeof parsed.pythonPath === 'string' && parsed.pythonPath.trim()
           ? parsed.pythonPath
           : DEFAULT_SETTINGS.pythonPath,
+      macaulay2Path:
+        typeof parsed.macaulay2Path === 'string' && parsed.macaulay2Path.trim()
+          ? parsed.macaulay2Path
+          : DEFAULT_SETTINGS.macaulay2Path,
+      polymakePath:
+        typeof parsed.polymakePath === 'string' && parsed.polymakePath.trim()
+          ? parsed.polymakePath
+          : DEFAULT_SETTINGS.polymakePath,
       leanPath:
         typeof parsed.leanPath === 'string' && parsed.leanPath.trim()
           ? parsed.leanPath

@@ -69,6 +69,7 @@ import {
 import { trimHistory } from './lib/history';
 import { STORAGE_KEYS } from './lib/storageKeys';
 import { mergeLeanSources, remapLeanOutput } from './lib/leanContext';
+import { mergeScriptSources, remapScriptOutput } from './lib/scriptContext';
 import {
   addRecentDocument,
   loadRecentDocuments,
@@ -144,6 +145,8 @@ export default function App() {
   const [tools, setTools] = useState<ToolStatus>({
     sage: false,
     python: false,
+    macaulay2: false,
+    polymake: false,
     lean: false,
     mathlib: false,
     pdflatex: false,
@@ -474,19 +477,31 @@ export default function App() {
       invoke<ToolStatus>('check_tools', {
         sage: settings.sagePath,
         python: settings.pythonPath,
+        macaulay2: settings.macaulay2Path,
+        polymake: settings.polymakePath,
         lean: settings.leanPath,
         leanProject: settings.leanProject,
         pdflatex: settings.latexPath,
       })
         .then(setTools)
         .catch(() =>
-          setTools({ sage: false, python: false, lean: false, mathlib: false, pdflatex: false }),
+          setTools({
+            sage: false,
+            python: false,
+            macaulay2: false,
+            polymake: false,
+            lean: false,
+            mathlib: false,
+            pdflatex: false,
+          }),
         );
     }, 350);
     return () => window.clearTimeout(timer);
   }, [
     settings.sagePath,
     settings.pythonPath,
+    settings.macaulay2Path,
+    settings.polymakePath,
     settings.leanPath,
     settings.leanProject,
     settings.latexPath,
@@ -598,7 +613,7 @@ export default function App() {
 
   const runCell = useCallback(
     async (cell: Cell) => {
-      if (cell.kind !== 'sage' && cell.kind !== 'python' && cell.kind !== 'lean') return;
+      if (!isRunnableCell(cell)) return;
       if (busyRef.current.has(cell.id)) return;
       if (!trustedRef.current) {
         setNotice({
@@ -630,7 +645,11 @@ export default function App() {
         if (sessionRef.current !== session) return;
 
         let result: RunResult;
-        let leanContext: { included: number; truncated: boolean } | null = null;
+        let contextInfo: {
+          kind: 'lean' | 'macaulay2' | 'polymake';
+          included: number;
+          truncated: boolean;
+        } | null = null;
         if (IN_TAURI) {
           try {
             unlistenStream = await listen<{ runId: string; stream: string; text: string }>(
@@ -664,6 +683,45 @@ export default function App() {
             session,
             restricted: settings.restrictedNetwork,
           });
+        } else if (cell.kind === 'macaulay2' || cell.kind === 'polymake') {
+          const cells = docRef.current.cells;
+          const position = cells.findIndex((entry) => entry.id === cell.id);
+          const previous: string[] = [];
+          let contextTruncated = false;
+          for (const entry of cells.slice(0, Math.max(position, 0))) {
+            if (entry.kind !== cell.kind || !entry.source.trim()) continue;
+            const usable =
+              entry.status === 'ok' && runSourcesRef.current[entry.id] === entry.source;
+            if (!usable) {
+              contextTruncated = true;
+              break;
+            }
+            previous.push(entry.source);
+          }
+          const merged = mergeScriptSources(previous, cell.source);
+          if (merged.included > 0 || contextTruncated) {
+            contextInfo = {
+              kind: cell.kind,
+              included: merged.included,
+              truncated: contextTruncated,
+            };
+          }
+          result = await invoke<RunResult>(
+            cell.kind === 'macaulay2' ? 'run_macaulay2' : 'run_polymake',
+            {
+              code: merged.code,
+              executable:
+                cell.kind === 'macaulay2' ? settings.macaulay2Path : settings.polymakePath,
+              timeoutSecs: settings.timeoutSecs,
+              runId,
+              restricted: settings.restrictedNetwork,
+            },
+          );
+          result = {
+            ...result,
+            stdout: remapScriptOutput(result.stdout, merged.offset),
+            stderr: remapScriptOutput(result.stderr, merged.offset),
+          };
         } else {
           const cells = docRef.current.cells;
           const position = cells.findIndex((entry) => entry.id === cell.id);
@@ -681,7 +739,7 @@ export default function App() {
           }
           const merged = mergeLeanSources(previous, cell.source);
           if (merged.included > 0 || contextTruncated) {
-            leanContext = { included: merged.included, truncated: contextTruncated };
+            contextInfo = { kind: 'lean', included: merged.included, truncated: contextTruncated };
           }
           result = await invoke<RunResult>('run_lean', {
             code: merged.code,
@@ -719,10 +777,12 @@ export default function App() {
             : result.timed_out
               ? `Execution stopped after ${settings.timeoutSecs}s`
               : result.success
-                ? leanContext
-                  ? `Lean compiled with ${leanContext.included} earlier ${
-                      leanContext.included === 1 ? 'cell' : 'cells'
-                    } as context${leanContext.truncated ? ' (stopped at an earlier changed cell)' : ''}`
+                ? contextInfo
+                  ? `${contextInfo.kind === 'lean' ? 'Lean' : contextInfo.kind === 'macaulay2' ? 'Macaulay2' : 'Polymake'} ${
+                      contextInfo.kind === 'lean' ? 'compiled' : 'ran'
+                    } with ${contextInfo.included} earlier ${
+                      contextInfo.included === 1 ? 'cell' : 'cells'
+                    } as context${contextInfo.truncated ? ' (stopped at an earlier changed cell)' : ''}`
                   : 'Execution completed'
                 : 'Execution returned an error',
           tone: result.success ? 'success' : result.cancelled ? 'info' : 'error',
@@ -805,7 +865,7 @@ export default function App() {
   const runAll = useCallback(() => {
     const targets = docRef.current.cells.filter(isRunnableCell);
     if (targets.length === 0) {
-      setNotice({ message: 'Add a SageMath, Python, or Lean cell first', tone: 'error' });
+      setNotice({ message: 'Add an executable cell first', tone: 'error' });
       return;
     }
     void runSequence(targets, `Running ${targets.length} cells in order…`);
@@ -1135,10 +1195,7 @@ export default function App() {
     syncHistory();
     setPendingDraft(null);
     setTrust(
-      !pendingDraft.filePath ||
-        !pendingDraft.doc.cells.some(
-          (cell) => cell.kind === 'sage' || cell.kind === 'python' || cell.kind === 'lean',
-        ),
+      !pendingDraft.filePath || !pendingDraft.doc.cells.some((cell) => isRunnableCell(cell)),
     );
     setNotice({ message: 'Unsaved draft restored', tone: 'success' });
   }, [pendingDraft, setTrust, syncHistory]);
@@ -1235,17 +1292,16 @@ export default function App() {
       setDoc(parsed);
       setDirty(false);
       setFilePath(sourcePath);
-      setTrust(
-        !sourcePath ||
-          !parsed.cells.some(
-            (cell) => cell.kind === 'sage' || cell.kind === 'python' || cell.kind === 'lean',
-          ),
-      );
+      setTrust(!sourcePath || !parsed.cells.some((cell) => isRunnableCell(cell)));
       rememberRecent(sourcePath, parsed.title);
       resetTransientState();
       const missing: string[] = [];
       if (parsed.cells.some((cell) => cell.kind === 'sage') && !tools.sage) missing.push('SageMath');
       if (parsed.cells.some((cell) => cell.kind === 'python') && !tools.python) missing.push('Python');
+      if (parsed.cells.some((cell) => cell.kind === 'macaulay2') && !tools.macaulay2)
+        missing.push('Macaulay2');
+      if (parsed.cells.some((cell) => cell.kind === 'polymake') && !tools.polymake)
+        missing.push('Polymake');
       if (parsed.cells.some((cell) => cell.kind === 'lean') && !tools.lean) missing.push('Lean');
       if (parsed.cells.some((cell) => cell.kind === 'latex') && !tools.pdflatex)
         missing.push('LaTeX');
@@ -1603,6 +1659,8 @@ export default function App() {
       const status = await invoke<ToolStatus>('check_tools', {
         sage: settings.sagePath,
         python: settings.pythonPath,
+        macaulay2: settings.macaulay2Path,
+        polymake: settings.polymakePath,
         lean: settings.leanPath,
         leanProject: settings.leanProject,
         pdflatex: settings.latexPath,
@@ -1810,6 +1868,8 @@ export default function App() {
   const runtimes = [
     ['SageMath', tools.sage],
     ['Python', tools.python],
+    ['Macaulay2', tools.macaulay2],
+    ['Polymake', tools.polymake],
     ['Lean 4', tools.lean],
     ['LaTeX', tools.pdflatex],
   ] as const;
@@ -1932,6 +1992,8 @@ export default function App() {
           `Document: ${filePath || 'untitled'}`,
           runtime('SageMath', tools.sage, settings.sagePath, tools.versions?.sage),
           runtime('Python', tools.python, settings.pythonPath, tools.versions?.python),
+          runtime('Macaulay2', tools.macaulay2, settings.macaulay2Path, tools.versions?.macaulay2),
+          runtime('Polymake', tools.polymake, settings.polymakePath, tools.versions?.polymake),
           runtime('Lean', tools.lean, settings.leanPath, tools.versions?.lean),
           runtime('LaTeX', tools.pdflatex, settings.latexPath, tools.versions?.pdflatex),
           `Mathlib project: ${tools.mathlib ? 'detected' : 'not detected'}`,

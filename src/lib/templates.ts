@@ -25,6 +25,20 @@ export const STARTER_TEMPLATES: readonly StarterTemplate[] = [
     source: '# Try a small computation\nfor n in range(1, 6):\n    print(n, "squared is", n^2)',
   },
   {
+    id: 'ideal',
+    title: 'Ideal',
+    description: 'Compute a Gröbner basis in Macaulay2.',
+    kind: 'macaulay2',
+    source: 'R = QQ[x,y]\nI = ideal(x^2 - y, y^3)\ngens gb I',
+  },
+  {
+    id: 'polytope',
+    title: 'Polytope',
+    description: 'Inspect a cube in Polymake.',
+    kind: 'polymake',
+    source: '$c = cube(3);\nprint $c->F_VECTOR;',
+  },
+  {
     id: 'script',
     title: 'Script',
     description: 'Start a small Python program.',

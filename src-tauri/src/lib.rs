@@ -1048,6 +1048,91 @@ fn run_lean(
     Ok(result)
 }
 
+/// Write `code` to a temporary script and run `bin` with `args` followed by the
+/// script path. One-shot runtimes (Macaulay2 and Polymake) have no kernel
+/// driver, and each invocation starts from a fresh process.
+#[allow(clippy::too_many_arguments)]
+fn run_source_file(
+    code: &str,
+    suffix: &str,
+    label: &str,
+    bin: &str,
+    args: &[&str],
+    timeout_secs: Option<u64>,
+    run_id: Option<&str>,
+    app: Option<&tauri::AppHandle>,
+    restricted: Option<bool>,
+) -> Result<RunResult, String> {
+    let mut file = tempfile::Builder::new()
+        .prefix("tau-")
+        .suffix(suffix)
+        .tempfile()
+        .map_err(|error| format!("Could not create a temporary {label} file: {error}"))?;
+    file.write_all(code.as_bytes())
+        .and_then(|_| file.flush())
+        .map_err(|error| format!("Could not write the temporary {label} file: {error}"))?;
+    let path = file.path().to_path_buf();
+
+    // The temporary file stays alive until the command has finished reading it.
+    let mut command = command(bin);
+    command.args(args).arg(&path);
+    apply_sandbox(&mut command, restricted);
+    run_command(command, execution_timeout(timeout_secs), run_id, app).map_err(|error| {
+        format!(
+            "Could not start {label} (`{bin}`). Check the executable path in Settings. Details: {error}"
+        )
+    })
+}
+
+#[tauri::command]
+fn run_macaulay2(
+    code: String,
+    executable: Option<String>,
+    timeout_secs: Option<u64>,
+    run_id: Option<String>,
+    app: tauri::AppHandle,
+    restricted: Option<bool>,
+) -> Result<RunResult, String> {
+    let bin = resolve_executable(executable, "M2");
+    check_executable(&bin)?;
+    // `--script` must come first; it also implies --stop, --silent, and -q.
+    run_source_file(
+        &code,
+        ".m2",
+        "Macaulay2",
+        &bin,
+        &["--script"],
+        timeout_secs,
+        run_id.as_deref(),
+        Some(&app),
+        restricted,
+    )
+}
+
+#[tauri::command]
+fn run_polymake(
+    code: String,
+    executable: Option<String>,
+    timeout_secs: Option<u64>,
+    run_id: Option<String>,
+    app: tauri::AppHandle,
+    restricted: Option<bool>,
+) -> Result<RunResult, String> {
+    let bin = resolve_executable(executable, "polymake");
+    check_executable(&bin)?;
+    run_source_file(
+        &code,
+        ".pl",
+        "Polymake",
+        &bin,
+        &["--script"],
+        timeout_secs,
+        run_id.as_deref(),
+        Some(&app),
+        restricted,
+    )
+}
+
 /// Remember a freshly exported PDF, removing any previous export first. Only
 /// the newest PDF is referenced by the UI, so older copies are dead weight.
 fn track_pdf_export(dest: PathBuf) {
@@ -1260,6 +1345,8 @@ fn probe_version(bin: &str, timeout: Duration) -> (bool, String) {
 fn check_tools(
     sage: Option<String>,
     python: Option<String>,
+    macaulay2: Option<String>,
+    polymake: Option<String>,
     lean: Option<String>,
     lean_project: Option<String>,
     pdflatex: Option<String>,
@@ -1267,6 +1354,8 @@ fn check_tools(
     let mathlib = mathlib_available(lean_project.as_deref());
     let sage_bin = resolve_executable(sage, "sage");
     let python_bin = resolve_executable(python, "python3");
+    let macaulay2_bin = resolve_executable(macaulay2, "M2");
+    let polymake_bin = resolve_executable(polymake, "polymake");
     let lean_bin = resolve_executable(lean, "lean");
     let latex_bin = resolve_executable(pdflatex, "pdflatex");
 
@@ -1277,6 +1366,14 @@ fn check_tools(
     };
     let python_task = {
         let bin = python_bin.clone();
+        thread::spawn(move || probe_version(&bin, TOOL_PROBE_TIMEOUT))
+    };
+    let macaulay2_task = {
+        let bin = macaulay2_bin.clone();
+        thread::spawn(move || probe_version(&bin, TOOL_PROBE_TIMEOUT))
+    };
+    let polymake_task = {
+        let bin = polymake_bin.clone();
         thread::spawn(move || probe_version(&bin, TOOL_PROBE_TIMEOUT))
     };
     let lean_task = {
@@ -1290,24 +1387,32 @@ fn check_tools(
 
     let (sage_ok, sage_version) = sage_task.join().unwrap_or((false, String::new()));
     let (python_ok, python_version) = python_task.join().unwrap_or((false, String::new()));
+    let (macaulay2_ok, macaulay2_version) = macaulay2_task.join().unwrap_or((false, String::new()));
+    let (polymake_ok, polymake_version) = polymake_task.join().unwrap_or((false, String::new()));
     let (lean_ok, lean_version) = lean_task.join().unwrap_or((false, String::new()));
     let (latex_ok, latex_version) = latex_task.join().unwrap_or((false, String::new()));
 
     serde_json::json!({
         "sage": sage_ok,
         "python": python_ok,
+        "macaulay2": macaulay2_ok,
+        "polymake": polymake_ok,
         "lean": lean_ok,
         "mathlib": mathlib,
         "pdflatex": latex_ok,
         "paths": {
             "sage": sage_bin,
             "python": python_bin,
+            "macaulay2": macaulay2_bin,
+            "polymake": polymake_bin,
             "lean": lean_bin,
             "pdflatex": latex_bin,
         },
         "versions": {
             "sage": sage_version,
             "python": python_version,
+            "macaulay2": macaulay2_version,
+            "polymake": polymake_version,
             "lean": lean_version,
             "pdflatex": latex_version,
         },
@@ -1453,6 +1558,8 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             run_sage,
             run_python,
+            run_macaulay2,
+            run_polymake,
             run_lean,
             compile_latex,
             cancel_run,
@@ -1682,6 +1789,30 @@ mod tests {
         assert!(result.success);
         assert!(!result.timed_out);
         assert_eq!(result.stdout.trim(), "hello tau");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn runs_source_files_through_a_temp_script() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        // A fake runtime: print the first argument, then the script contents.
+        let path = write_script(dir.path(), "#!/bin/sh\necho \"arg:$1\"\ncat \"$2\"\n");
+        let bin = path.to_string_lossy().into_owned();
+        let result = run_source_file(
+            "make tau;\n",
+            ".m2",
+            "Macaulay2",
+            &bin,
+            &["--script"],
+            Some(10),
+            None,
+            None,
+            None,
+        )
+        .expect("script should run");
+        assert!(result.success, "{}", result.stderr);
+        assert!(result.stdout.contains("arg:--script"), "{}", result.stdout);
+        assert!(result.stdout.contains("make tau;"), "{}", result.stdout);
     }
 
     #[cfg(unix)]

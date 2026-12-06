@@ -12,6 +12,7 @@ import {
   MAX_CELL_SOURCE_CHARS,
   MAX_DOCUMENT_CELLS,
   MAX_DOCUMENT_TITLE_CHARS,
+  serializeDocument,
 } from '../src/lib/document.ts';
 
 test('a blank notebook has one empty Markdown cell and the default title', () => {
@@ -85,6 +86,22 @@ test('parsing an empty cell list adds a blank cell', () => {
   assert.equal(doc.title, 'Named');
   assert.equal(doc.cells.length, 1);
   assert.equal(doc.cells[0].kind, 'markdown');
+});
+
+test('Macaulay2 and Polymake cells survive a save and load round-trip', () => {
+  const doc = createBlankDocument();
+  doc.cells = [
+    { id: 'm', kind: 'macaulay2', source: 'R = QQ[x,y]' },
+    { id: 'p', kind: 'polymake', source: '$c = cube(3);' },
+  ];
+  const saved = JSON.parse(JSON.stringify(serializeDocument(doc)));
+  const parsed = parseDocument(JSON.stringify(saved));
+  assert.deepEqual(
+    parsed.cells.map((cell) => cell.kind),
+    ['macaulay2', 'polymake'],
+  );
+  assert.equal(parsed.cells[0].source, 'R = QQ[x,y]');
+  assert.equal(parsed.cells[1].source, '$c = cube(3);');
 });
 
 test('parsing rejects files that exceed the size limits', () => {

@@ -20,6 +20,8 @@ const OPTIONS: ReadonlyArray<{ kind: CellKind; description: string; keywords: st
   { kind: 'latex', description: 'Rendered LaTeX and display math', keywords: 'tex math' },
   { kind: 'sage', description: 'Run SageMath locally', keywords: 'sage math python' },
   { kind: 'python', description: 'Run Python 3 locally', keywords: 'py code' },
+  { kind: 'macaulay2', description: 'Run Macaulay2 locally', keywords: 'm2 algebra ideal groebner' },
+  { kind: 'polymake', description: 'Run Polymake locally', keywords: 'polytope combinatorics perl' },
   { kind: 'lean', description: 'Check Lean 4 proofs locally', keywords: 'proof theorem' },
 ];
 

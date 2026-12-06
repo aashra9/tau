@@ -3,8 +3,18 @@ import type { Cell, CellKind, TauDocument } from '../types';
 const FENCE_LANGUAGE: Partial<Record<CellKind, string>> = {
   sage: 'python',
   python: 'python',
+  macaulay2: 'macaulay2',
+  polymake: 'polymake',
   lean: 'lean',
   latex: 'latex',
+};
+
+const META_LABEL: Partial<Record<CellKind, string>> = {
+  sage: 'SageMath',
+  python: 'Python',
+  macaulay2: 'Macaulay2',
+  polymake: 'Polymake',
+  lean: 'Lean 4',
 };
 
 export interface MarkdownExportOptions {
@@ -24,10 +34,11 @@ export function cellToMarkdown(cell: Cell, options: MarkdownExportOptions = {}):
   const source = cell.source.trim();
   const parts: string[] = [];
 
-  if (includeMeta && (cell.kind === 'sage' || cell.kind === 'python' || cell.kind === 'lean')) {
+  const metaLabel = META_LABEL[cell.kind];
+  if (includeMeta && metaLabel) {
     const status = cell.status === 'ok' ? 'last run ok' : cell.status === 'error' ? 'last run failed' : 'not run';
     const elapsed = cell.elapsedMs !== undefined ? ` · ${formatElapsed(cell.elapsedMs)}` : '';
-    parts.push(`> ${cell.kind === 'sage' ? 'SageMath' : cell.kind === 'python' ? 'Python' : 'Lean 4'} · ${status}${elapsed}`);
+    parts.push(`> ${metaLabel} · ${status}${elapsed}`);
   }
 
   if (cell.kind === 'markdown' || cell.kind === 'text') {

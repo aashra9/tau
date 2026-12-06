@@ -4,7 +4,13 @@ import type { Cell } from '../types';
 export type RunMark = 'idle' | 'running' | 'ok' | 'error' | 'changed';
 
 export function isRunnableCell(cell: Cell): boolean {
-  return cell.kind === 'sage' || cell.kind === 'python' || cell.kind === 'lean';
+  return (
+    cell.kind === 'sage' ||
+    cell.kind === 'python' ||
+    cell.kind === 'macaulay2' ||
+    cell.kind === 'polymake' ||
+    cell.kind === 'lean'
+  );
 }
 
 /**
@@ -56,23 +62,38 @@ export function changedCellIds(
 
 /**
  * Cells that ran in a shared context which an earlier cell has since changed.
- * Python and Sage share one session; Lean cells only depend on earlier Lean
- * cells. This is deliberately a heuristic (no dependency graph), so it errs on
- * the side of "rerun to be sure".
+ * Python and Sage share one session; Macaulay2, Polymake, and Lean each get a
+ * separate context built from their own earlier cells. This is deliberately a
+ * heuristic (no dependency graph), so it errs on the side of "rerun to be sure".
  */
 export function staleCellIds(
   cells: readonly Cell[],
   runSources: Readonly<Record<string, string>>,
 ): string[] {
-  const group = (cell: Cell): 'code' | 'lean' | null =>
-    cell.kind === 'python' || cell.kind === 'sage'
-      ? 'code'
-      : cell.kind === 'lean'
-        ? 'lean'
-        : null;
+  type Group = 'code' | 'macaulay2' | 'polymake' | 'lean';
+  const group = (cell: Cell): Group | null => {
+    switch (cell.kind) {
+      case 'python':
+      case 'sage':
+        return 'code';
+      case 'macaulay2':
+        return 'macaulay2';
+      case 'polymake':
+        return 'polymake';
+      case 'lean':
+        return 'lean';
+      default:
+        return null;
+    }
+  };
 
   const stale: string[] = [];
-  const changedEarlier: Record<'code' | 'lean', boolean> = { code: false, lean: false };
+  const changedEarlier: Record<Group, boolean> = {
+    code: false,
+    macaulay2: false,
+    polymake: false,
+    lean: false,
+  };
 
   for (const cell of cells) {
     const cellGroup = group(cell);

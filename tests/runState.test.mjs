@@ -13,6 +13,8 @@ const cell = (patch = {}) => ({ id: 'a', kind: 'python', source: 'print(1)', ...
 test('only executable cells are runnable', () => {
   assert.equal(isRunnableCell(cell()), true);
   assert.equal(isRunnableCell(cell({ kind: 'sage' })), true);
+  assert.equal(isRunnableCell(cell({ kind: 'macaulay2' })), true);
+  assert.equal(isRunnableCell(cell({ kind: 'polymake' })), true);
   assert.equal(isRunnableCell(cell({ kind: 'lean' })), true);
   assert.equal(isRunnableCell(cell({ kind: 'latex' })), false);
   assert.equal(isRunnableCell(cell({ kind: 'markdown' })), false);
@@ -73,4 +75,16 @@ test('staleCellIds ignores cells that never ran and unrun earlier cells', () => 
   const cells = [cell({ id: 'a', source: 'a1' }), cell({ id: 'b', source: 'b1' })];
   assert.deepEqual(staleCellIds(cells, { b: 'b1' }), []);
   assert.deepEqual(staleCellIds(cells, {}), []);
+});
+
+test('staleCellIds keeps each one-shot runtime in its own context group', () => {
+  const cells = [
+    cell({ id: 'm1', kind: 'macaulay2', source: 'm1v2' }),
+    cell({ id: 'm2', kind: 'macaulay2', source: 'm2v1' }),
+    cell({ id: 'p1', kind: 'polymake', source: 'p1v1' }),
+    cell({ id: 'l1', kind: 'lean', source: 'l1v1' }),
+  ];
+  const sources = { m1: 'm1v1', m2: 'm2v1', p1: 'p1v1', l1: 'l1v1' };
+  // Only the later Macaulay2 cell shares context with the changed one.
+  assert.deepEqual(staleCellIds(cells, sources), ['m2']);
 });

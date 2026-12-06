@@ -1,6 +1,6 @@
 # Tau User Guide
 
-Tau is a local-first mathematical workspace. A `.tau` document is a notebook of stacked cells — Markdown, LaTeX, SageMath, Python, and Lean 4 — and executable cells run as local processes on your machine.
+Tau is a local-first mathematical workspace. A `.tau` document is a notebook of stacked cells — Markdown, LaTeX, SageMath, Python, Macaulay2, Polymake, and Lean 4 — and executable cells run as local processes on your machine.
 
 This guide covers installation, running the app, using the workspace, configuring runtimes, and troubleshooting.
 
@@ -21,6 +21,8 @@ Optional runtimes, depending on which cell types you use:
 
 - **SageMath** — provides the `sage` command
 - **Python 3** — provides the `python3` command
+- **Macaulay2** — provides the `M2` command
+- **Polymake** — provides the `polymake` command
 - **Lean 4** — provides the `lean` command; use a Lake project for Mathlib
 - **LaTeX** — provides `pdflatex` (MacTeX installs it at `/Library/TeX/texbin/pdflatex`)
 
@@ -88,7 +90,7 @@ For UI work that does not need native dialogs or local execution:
 npm run dev
 ```
 
-Open <http://127.0.0.1:1420>. Native Open/Save falls back to a file picker/download in this mode, and Sage/Python/Lean/LaTeX commands are unavailable.
+Open <http://127.0.0.1:1420>. Native Open/Save falls back to a file picker/download in this mode, and Sage/Python/Macaulay2/Polymake/Lean/LaTeX commands are unavailable.
 
 ### Checks and tests
 
@@ -109,7 +111,7 @@ npm run build       # frontend production build
 2. Open **Settings** from the left pane (or click any runtime row).
 3. Set the executable paths for the runtimes you use. For Mathlib, also set the **Lean project directory** with the folder button or by typing the path. The line below the field shows whether Tau is in **Core Lean mode** or using a **Lake project**, and whether Mathlib was detected.
 4. Close Settings. The runtime rows in the left pane update automatically.
-5. Start from the **Start with** panel (proof sketch, calculation, script, notes), load the **Example notebook**, or type in the first cell. Then use **Run** for SageMath/Python/Lean or **Compile** for LaTeX.
+5. Start from the **Start with** panel (proof sketch, calculation, ideal, polytope, script, notes), load the **Example notebook**, or type in the first cell. Then use **Run** for SageMath/Python/Macaulay2/Polymake/Lean or **Compile** for LaTeX.
 6. Save with **Save** or `⌘S`.
 
 Runtime settings are remembered on this device.
@@ -124,15 +126,15 @@ Tau uses a docked left pane and one broad notebook column:
 - **Top bar** — editable document title, cell count, save state, and document actions (command palette, find, shortcut sheet, Save, Open, Undo/Redo, Run all/Stop all, Export `.tex`, Compile PDF, Open PDF). On narrow windows the action labels collapse to icons.
 - **Cells** — every cell is stacked vertically and uses the full notebook width. Each cell has a compact header, editor, preview, and output.
 
-When the notebook is empty, a **Start with** panel offers four starter templates (proof sketch, calculation, script, notes) alongside quick actions for opening a file, adding a cell, or opening the command palette. In the desktop app it also lists your recently opened notebooks. A small first-run hint above the notebook summarizes the core gestures and can be dismissed.
+When the notebook is empty, a **Start with** panel offers six starter templates (proof sketch, calculation, ideal, polytope, script, notes) alongside quick actions for opening a file, adding a cell, or opening the command palette. In the desktop app it also lists your recently opened notebooks. A small first-run hint above the notebook summarizes the core gestures and can be dismissed.
 
-The cells in this build are **Text**, **Markdown**, **LaTeX**, **SageMath**, **Python**, and **Lean 4**.
+The cells in this build are **Text**, **Markdown**, **LaTeX**, **SageMath**, **Python**, **Macaulay2**, **Polymake**, and **Lean 4**.
 
 ### Notebook cells
 
 Every cell is always visible and editable in the single main pane. Cells are shown in document order with a number (`#1`, `#2`, …); the cell you last interacted with is highlighted, and the left-pane outline marks it too.
 
-- **Run** appears on SageMath, Python, and Lean 4 cells. While a cell is running, the same button becomes **Cancel**, which stops that subprocess immediately. A status chip shows Running, OK, or Error, plus the last run time. If you edit a cell after running it, a **Changed** chip appears instead.
+- **Run** appears on SageMath, Python, Macaulay2, Polymake, and Lean 4 cells. While a cell is running, the same button becomes **Cancel**, which stops that subprocess immediately. A status chip shows Running, OK, or Error, plus the last run time. If you edit a cell after running it, a **Changed** chip appears instead.
 - **Run all** in the top bar executes every executable cell in document order; **Stop all** cancels the current cell and stops the queue. The `…` menu also offers Run from here and Run above. When any cell has changed since its last run, the status bar shows a **Run changed** action and the palette gains **Run changed cells**.
 - If a cell fails, a **Settings** button appears next to its status and opens the matching settings tab (Lean, LaTeX, or runtimes).
 - **Compile** appears on LaTeX cells and compiles just that cell.
@@ -162,6 +164,8 @@ Click **Add cell** in the left pane, then choose a type:
 | **LaTeX** | Mathematical prose and display math |
 | **SageMath** | Computation |
 | **Python** | General-purpose computation |
+| **Macaulay2** | Commutative algebra and algebraic geometry |
+| **Polymake** | Polyhedra, polytopes, and combinatorics |
 | **Lean 4** | Formal proofs |
 
 To insert at a specific position, hover between two cells (or above the first) and click the **+** divider, or use **Add cell** and the new cell is appended. The picker has a filter box, supports arrow keys plus `Enter`, and remembers the last type you chose.
@@ -245,6 +249,29 @@ print("Sum:", sum(values))
 
 Click **Run** or press `⇧↵` (or `⌘↵`). Tau runs Python in a persistent session and shows stdout/stderr in the cell's output panel. Variables and functions persist between cells and between runs in the same notebook. Use **Restart code session** in the palette to clear them.
 
+### Macaulay2 cells
+
+Macaulay2 cells run with the configured `M2` executable:
+
+```m2
+R = QQ[x,y]
+I = ideal(x^2 - y, y^3)
+<< "Ideal: " << I << endl
+```
+
+Click **Run** or press `⇧↵` (or `⌘↵`). Tau writes the source to a temporary `.m2` script and runs `M2 --script <file>`. Each run is one-shot, but earlier Macaulay2 cells that ran successfully and are unchanged are prepended as context, so rings and ideals carry forward. The chain stops at the first failed or edited cell.
+
+### Polymake cells
+
+Polymake cells run with the configured `polymake` executable:
+
+```perl
+$c = cube(3);
+print $c->FACETS;
+```
+
+Click **Run** or press `⇧↵` (or `⌘↵`). Tau writes the source to a temporary script and runs `polymake --script <file>`. Earlier successful, unchanged Polymake cells are prepended as context, and diagnostics are mapped back to the current cell's line numbers.
+
 ### Lean 4 cells
 
 Write a Lean file body. The built-in cell uses core Lean so it runs without Mathlib:
@@ -300,6 +327,8 @@ Open Settings from **Runtime settings** in the left pane.
 | --- | --- | --- |
 | **SageMath executable** | `sage` command or full path | `sage`, `/opt/homebrew/bin/sage`, `/opt/local/bin/sage` |
 | **Python executable** | `python3` command or full path | `python3`, `/opt/homebrew/bin/python3` |
+| **Macaulay2 executable** | `M2` command or full path | `M2`, `/opt/homebrew/bin/M2` |
+| **Polymake executable** | `polymake` command or full path | `polymake`, `/opt/homebrew/bin/polymake` |
 | **Lean executable** | `lean` command or full path | `lean`, `/Users/you/.elan/bin/lean` |
 | **Lean project directory** | Optional Lake project directory | `/Users/you/mathlib-project` |
 | **LaTeX engine** | `pdflatex` command or full path | `pdflatex`, `/Library/TeX/texbin/pdflatex` |
@@ -325,7 +354,7 @@ Because Tau is launched as a desktop app, it may not inherit your shell's `PATH`
 | `⌘S` | Save notebook |
 | `⌘O` | Open notebook |
 | `⌘P` | Print / Save as PDF |
-| `⇧↵` / `⌘↵` | Run the focused SageMath/Python/Lean cell, or compile the focused LaTeX cell |
+| `⇧↵` / `⌘↵` | Run the focused SageMath/Python/Macaulay2/Polymake/Lean cell, or compile the focused LaTeX cell |
 | `Tab` / `⇧Tab` | Indent or outdent in the editor |
 | `⌘B` / `⌘I` | Bold or italic in a Markdown cell |
 | `⌘Z` | Undo the last structural change (outside a text editor) |
@@ -400,10 +429,11 @@ You can hand-edit `.tau` files with any text editor as long as the JSON remains 
 2. Add a LaTeX cell for definitions and display math.
 3. Add a SageMath cell to experiment and compute examples.
 4. Add a Python cell for general-purpose computation.
-5. Add a Lean cell for the formal statement or proof.
-6. Drag the grip handle to reorder cells as the argument develops.
-7. Save the document as `.tau`.
-8. Compile individual LaTeX cells or the whole LaTeX document to PDF.
+5. Add a Macaulay2 cell for commutative algebra, or a Polymake cell for polytopes.
+6. Add a Lean cell for the formal statement or proof.
+7. Drag the grip handle to reorder cells as the argument develops.
+8. Save the document as `.tau`.
+9. Compile individual LaTeX cells or the whole LaTeX document to PDF.
 
 ---
 
@@ -492,12 +522,12 @@ The file's JSON must contain `"format": "tau"`. A plain `.json` file is not auto
 
 ## 11. Security
 
-Tau executes SageMath, Python, and Lean with your current OS user permissions. It is **not** a sandbox.
+Tau executes SageMath, Python, Macaulay2, Polymake, and Lean with your current OS user permissions. It is **not** a sandbox.
 
 - Opened notebooks start untrusted; only run code after you choose **Trust notebook**.
 - Treat executable cells like terminal commands.
 - Only open and run `.tau` documents you trust.
-- Do not run untrusted Sage, Python, or Lean source.
+- Do not run untrusted Sage, Python, Macaulay2, Polymake, or Lean source.
 - Review a document before pressing **Run**.
 - Be especially careful with Lean project directories, since `lake env` runs commands from that project.
 - **Restricted mode** (Settings → Advanced, macOS) blocks network access for code cells, but does not restrict file access. It is a best-effort guard, not a sandbox.

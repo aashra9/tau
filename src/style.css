@@ -93,6 +93,10 @@
   --icon-latex-fg: #d9cb83;
   --icon-sage-bg: #273a35;
   --icon-sage-fg: #86c5a5;
+  --icon-macaulay2-bg: #3a2e35;
+  --icon-macaulay2-fg: #dca6c4;
+  --icon-polymake-bg: #33302a;
+  --icon-polymake-fg: #d3bd8a;
   --icon-lean-bg: #2c3342;
   --icon-lean-fg: #9db7e8;
   --icon-python-bg: #26343a;
@@ -197,6 +201,10 @@
   --icon-latex-fg: #857120;
   --icon-sage-bg: #d9ece1;
   --icon-sage-fg: #2e7355;
+  --icon-macaulay2-bg: #f2dfe8;
+  --icon-macaulay2-fg: #8a3d63;
+  --icon-polymake-bg: #efe7d2;
+  --icon-polymake-fg: #7a6528;
   --icon-lean-bg: #dde5f5;
   --icon-lean-fg: #3f5d99;
   --icon-python-bg: #d8e9ef;
@@ -374,6 +382,14 @@ body {
 .kind-icon.sage {
   background: var(--icon-sage-bg);
   color: var(--icon-sage-fg);
+}
+.kind-icon.macaulay2 {
+  background: var(--icon-macaulay2-bg);
+  color: var(--icon-macaulay2-fg);
+}
+.kind-icon.polymake {
+  background: var(--icon-polymake-bg);
+  color: var(--icon-polymake-fg);
 }
 .kind-icon.lean {
   background: var(--icon-lean-bg);
@@ -1868,6 +1884,12 @@ a:focus-visible {
 }
 :is(.notebook-cell, .outline-entry).kind-sage {
   --kind-accent: var(--icon-sage-fg);
+}
+:is(.notebook-cell, .outline-entry).kind-macaulay2 {
+  --kind-accent: var(--icon-macaulay2-fg);
+}
+:is(.notebook-cell, .outline-entry).kind-polymake {
+  --kind-accent: var(--icon-polymake-fg);
 }
 :is(.notebook-cell, .outline-entry).kind-python {
   --kind-accent: var(--icon-python-fg);
