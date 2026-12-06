@@ -20,6 +20,8 @@ const MAX_TIMEOUT_SECS: u64 = 3_600;
 const MAX_OUTPUT_BYTES: usize = 2_000_000;
 /// Appended to a stream that exceeded the capture cap, so truncation is visible.
 const OUTPUT_TRUNCATED_MARKER: &[u8] = b"\n[output truncated at 2 MB]\n";
+/// How long a runtime's `--version` probe may run before it is killed.
+const TOOL_PROBE_TIMEOUT: Duration = Duration::from_secs(10);
 
 #[derive(Serialize)]
 struct RunResult {
@@ -1101,6 +1103,66 @@ fn mathlib_available(project: Option<&str>) -> bool {
         || root.join("Mathlib").is_dir()
 }
 
+/// Probe a runtime's version with a hard deadline.
+///
+/// Returns whether it ran successfully and its first non-empty output line. A
+/// hung process (slow interpreter startup, license prompt) is killed when the
+/// timeout elapses instead of blocking the caller forever.
+fn probe_version(bin: &str, timeout: Duration) -> (bool, String) {
+    if bin.trim().is_empty() {
+        return (false, String::new());
+    }
+    let mut child = match Command::new(bin)
+        .env("PATH", search_path())
+        .arg("--version")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+    {
+        Ok(child) => child,
+        Err(_) => return (false, String::new()),
+    };
+
+    let deadline = Instant::now() + timeout;
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) => {
+                if Instant::now() >= deadline {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return (false, format!("timed out after {}s", timeout.as_secs()));
+                }
+                thread::sleep(Duration::from_millis(50));
+            }
+            Err(_) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return (false, String::new());
+            }
+        }
+    };
+
+    let mut text = String::new();
+    if let Some(mut out) = child.stdout.take() {
+        let _ = out.read_to_string(&mut text);
+    }
+    if text.trim().is_empty() {
+        if let Some(mut err) = child.stderr.take() {
+            text.clear();
+            let _ = err.read_to_string(&mut text);
+        }
+    }
+    let version = text
+        .lines()
+        .find(|line| !line.trim().is_empty())
+        .unwrap_or_default()
+        .trim()
+        .to_string();
+    (status.success(), version)
+}
+
 #[tauri::command]
 fn check_tools(
     sage: Option<String>,
@@ -1109,34 +1171,6 @@ fn check_tools(
     lean_project: Option<String>,
     pdflatex: Option<String>,
 ) -> serde_json::Value {
-    /// Returns whether the tool runs and its first version line.
-    fn check(bin: &str) -> (bool, String) {
-        if bin.trim().is_empty() {
-            return (false, String::new());
-        }
-        match Command::new(bin)
-            .env("PATH", search_path())
-            .arg("--version")
-            .stdin(Stdio::null())
-            .output()
-        {
-            Ok(output) => {
-                let mut text = String::from_utf8_lossy(&output.stdout).into_owned();
-                if text.trim().is_empty() {
-                    text = String::from_utf8_lossy(&output.stderr).into_owned();
-                }
-                let version = text
-                    .lines()
-                    .find(|line| !line.trim().is_empty())
-                    .unwrap_or_default()
-                    .trim()
-                    .to_string();
-                (output.status.success(), version)
-            }
-            Err(_) => (false, String::new()),
-        }
-    }
-
     let mathlib = mathlib_available(lean_project.as_deref());
     let sage_bin = resolve_executable(sage, "sage");
     let python_bin = resolve_executable(python, "python3");
@@ -1146,19 +1180,19 @@ fn check_tools(
     // Probe independently so a slow Sage startup does not delay the other checks.
     let sage_task = {
         let bin = sage_bin.clone();
-        thread::spawn(move || check(&bin))
+        thread::spawn(move || probe_version(&bin, TOOL_PROBE_TIMEOUT))
     };
     let python_task = {
         let bin = python_bin.clone();
-        thread::spawn(move || check(&bin))
+        thread::spawn(move || probe_version(&bin, TOOL_PROBE_TIMEOUT))
     };
     let lean_task = {
         let bin = lean_bin.clone();
-        thread::spawn(move || check(&bin))
+        thread::spawn(move || probe_version(&bin, TOOL_PROBE_TIMEOUT))
     };
     let latex_task = {
         let bin = latex_bin.clone();
-        thread::spawn(move || check(&bin))
+        thread::spawn(move || probe_version(&bin, TOOL_PROBE_TIMEOUT))
     };
 
     let (sage_ok, sage_version) = sage_task.join().unwrap_or((false, String::new()));
@@ -1456,6 +1490,41 @@ mod tests {
         let mut command = Command::new("/bin/echo");
         apply_sandbox(&mut command, None);
         assert_eq!(command.get_program(), std::ffi::OsStr::new("/bin/echo"));
+    }
+
+    #[cfg(unix)]
+    fn write_script(dir: &std::path::Path, body: &str) -> PathBuf {
+        use std::os::unix::fs::PermissionsExt;
+        let path = dir.join("fake-tool");
+        std::fs::write(&path, body).expect("write script");
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755))
+            .expect("make script executable");
+        path
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn probe_version_reports_the_first_line() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let path = write_script(dir.path(), "#!/bin/sh\necho 'tau 1.2.3'\n");
+        let bin = path.to_string_lossy().into_owned();
+        let (ok, version) = probe_version(&bin, Duration::from_secs(5));
+        assert!(ok);
+        assert_eq!(version, "tau 1.2.3");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn probe_version_gives_up_on_hung_tools() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        // `exec` so the kill lands on the sleeping process itself.
+        let path = write_script(dir.path(), "#!/bin/sh\nexec sleep 30\n");
+        let bin = path.to_string_lossy().into_owned();
+        let started = Instant::now();
+        let (ok, version) = probe_version(&bin, Duration::from_millis(200));
+        assert!(!ok);
+        assert!(version.contains("timed out"), "got {version:?}");
+        assert!(started.elapsed() < Duration::from_secs(5));
     }
 
     #[cfg(unix)]

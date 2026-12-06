@@ -8,6 +8,10 @@ import {
   ensureExtension,
   isFreshNotebook,
   parseDocument,
+  MAX_CELL_OUTPUT_CHARS,
+  MAX_CELL_SOURCE_CHARS,
+  MAX_DOCUMENT_CELLS,
+  MAX_DOCUMENT_TITLE_CHARS,
 } from '../src/lib/document.ts';
 
 test('a blank notebook has one empty Markdown cell and the default title', () => {
@@ -81,6 +85,37 @@ test('parsing an empty cell list adds a blank cell', () => {
   assert.equal(doc.title, 'Named');
   assert.equal(doc.cells.length, 1);
   assert.equal(doc.cells[0].kind, 'markdown');
+});
+
+test('parsing rejects files that exceed the size limits', () => {
+  const tooMany = {
+    format: 'tau',
+    cells: Array.from({ length: MAX_DOCUMENT_CELLS + 1 }, () => ({ kind: 'text', source: '' })),
+  };
+  assert.throws(() => parseDocument(JSON.stringify(tooMany)), /cell limit/);
+
+  const hugeSource = {
+    format: 'tau',
+    cells: [{ kind: 'text', source: 'x'.repeat(MAX_CELL_SOURCE_CHARS + 1) }],
+  };
+  assert.throws(() => parseDocument(JSON.stringify(hugeSource)), /too large/);
+
+  const hugeOutput = {
+    format: 'tau',
+    cells: [{ kind: 'text', source: '', output: 'x'.repeat(MAX_CELL_OUTPUT_CHARS + 1) }],
+  };
+  assert.throws(() => parseDocument(JSON.stringify(hugeOutput)), /too much saved output/);
+});
+
+test('parsing truncates an overlarge title instead of rejecting the file', () => {
+  const doc = parseDocument(
+    JSON.stringify({
+      format: 'tau',
+      title: 't'.repeat(MAX_DOCUMENT_TITLE_CHARS + 50),
+      cells: [],
+    }),
+  );
+  assert.equal(doc.title.length, MAX_DOCUMENT_TITLE_CHARS);
 });
 
 test('filenames are slugged and extensions are only added when missing', () => {

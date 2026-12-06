@@ -52,7 +52,9 @@ jobs:
           path: artifacts
       - run: |
           find artifacts -type f \( -name '*.dmg' -o -name '*.app.tar.gz' \) -print0 \
-            | xargs -0 shasum -a 256 > SHA256SUMS.txt
+            | sort -z \
+            | xargs -0 -r sha256sum > SHA256SUMS.txt
+          test -s SHA256SUMS.txt
       - uses: softprops/action-gh-release@v2
         with:
           files: SHA256SUMS.txt

@@ -50,6 +50,12 @@ export const DEFAULT_SETTINGS: RuntimeSettings = {
 const SETTINGS_KEY = STORAGE_KEYS.runtimeSettings;
 const MAX_TIMEOUT_SECS = 3_600;
 
+/** Bounds that keep a malformed or hostile `.tau` file from exhausting memory. */
+export const MAX_DOCUMENT_CELLS = 5_000;
+export const MAX_CELL_SOURCE_CHARS = 2_000_000;
+export const MAX_CELL_OUTPUT_CHARS = 2_000_000;
+export const MAX_DOCUMENT_TITLE_CHARS = 500;
+
 let idCounter = 0;
 
 export function uid(): string {
@@ -162,34 +168,55 @@ export function parseDocument(text: string): TauDocument {
   }
 
   const rawCells = Array.isArray(record.cells) ? record.cells : [];
+  if (rawCells.length > MAX_DOCUMENT_CELLS) {
+    throw new Error(
+      `This notebook has ${rawCells.length} cells, which exceeds the ${MAX_DOCUMENT_CELLS} cell limit.`,
+    );
+  }
   const seen = new Set<string>();
-  const cells: Cell[] = rawCells.map((value) => {
+  const cells: Cell[] = rawCells.map((value, index) => {
     const cell = (value && typeof value === 'object' ? value : {}) as Record<string, unknown>;
     let id = typeof cell.id === 'string' && cell.id.trim() ? cell.id.trim() : uid();
     while (seen.has(id)) id = uid();
     seen.add(id);
 
+    const source = typeof cell.source === 'string' ? cell.source : '';
+    if (source.length > MAX_CELL_SOURCE_CHARS) {
+      throw new Error(
+        `Cell ${index + 1} is too large (${source.length} characters; the limit is ${MAX_CELL_SOURCE_CHARS}).`,
+      );
+    }
+    const output = typeof cell.output === 'string' ? cell.output : undefined;
+    if (output !== undefined && output.length > MAX_CELL_OUTPUT_CHARS) {
+      throw new Error(
+        `Cell ${index + 1} has too much saved output (${output.length} characters; the limit is ${MAX_CELL_OUTPUT_CHARS}).`,
+      );
+    }
+
     return {
       id,
       kind: isCellKind(cell.kind) ? cell.kind : 'markdown',
-      source: typeof cell.source === 'string' ? cell.source : '',
-      ...(typeof cell.output === 'string' ? { output: cell.output } : {}),
+      source,
+      ...(output !== undefined ? { output } : {}),
       ...(cell.layout === 'stacked' || cell.layout === 'side-by-side'
         ? { layout: cell.layout }
         : {}),
-    };  });
+    };
+  });
 
   if (cells.length === 0) {
     cells.push({ id: uid(), kind: 'markdown', source: '' });
   }
 
+  const title =
+    typeof record.title === 'string' && record.title.trim()
+      ? record.title.slice(0, MAX_DOCUMENT_TITLE_CHARS)
+      : DEFAULT_TITLE;
+
   return {
     format: 'tau',
     version: 1,
-    title:
-      typeof record.title === 'string' && record.title.trim()
-        ? record.title
-        : DEFAULT_TITLE,
+    title,
     cells,
   };
 }
