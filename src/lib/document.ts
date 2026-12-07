@@ -54,6 +54,7 @@ export const MAX_CELL_DISPLAYS = 32;
 export const SCENE_DISPLAY_MIME = 'application/vnd.tau.scene3d+json';
 const DISPLAY_MIMES: ReadonlySet<string> = new Set([
   'image/png',
+  'image/svg+xml',
   'text/latex',
   'text/html',
   SCENE_DISPLAY_MIME,
@@ -256,8 +257,13 @@ export function serializeDocument(doc: TauDocument): TauDocument {
 
 export function documentFilename(title: string, extension: string): string {
   const base = title
+    .normalize('NFKD')
+    // Drop combining accents so "Théorème" becomes "Theoreme" instead of
+    // losing the whole title to the character filter below.
+    .replace(/[\u0300-\u036f]/g, '')
     .trim()
-    .replace(/[^a-z0-9-_]+/gi, '-')
+    // Keep Unicode letters and numbers so non-Latin titles stay meaningful.
+    .replace(/[^\p{L}\p{N}_-]+/gu, '-')
     .replace(/^-+|-+$/g, '')
     .slice(0, 80);
   return `${base || 'untitled'}.${extension}`;
@@ -266,7 +272,9 @@ export function documentFilename(title: string, extension: string): string {
 /** Add the expected extension when a save dialog returns a bare filename. */
 export function ensureExtension(path: string, extension: string): string {
   const filename = path.split(/[\\/]/).pop() ?? '';
-  if (!filename || filename.includes('.')) return path;
+  if (!filename || filename.toLowerCase().endsWith(`.${extension.toLowerCase()}`)) {
+    return path;
+  }
   return `${path}.${extension}`;
 }
 

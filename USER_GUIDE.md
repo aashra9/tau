@@ -12,7 +12,7 @@ Tau is currently developed and tested on macOS (Apple Silicon).
 
 Install these first:
 
-- **Node.js 20+** and npm
+- **Node.js 22.12+** (or a later LTS) and npm
 - **Rust** via `rustup`
 - **Xcode Command Line Tools**
 - **Tauri v2 prerequisites**: <https://tauri.app/start/prerequisites/>
@@ -94,7 +94,7 @@ A typical macOS output looks like:
 
 ```text
 src-tauri/target/release/bundle/macos/Tau.app
-src-tauri/target/release/bundle/dmg/Tau_1.2.1_aarch64.dmg
+src-tauri/target/release/bundle/dmg/Tau_1.2.2_aarch64.dmg
 ```
 
 Open the built app with:

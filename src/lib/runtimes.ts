@@ -27,6 +27,16 @@ export interface RuntimeDescriptor {
   executableDefault: string;
   /** Backend session name used by per-runtime restarts. */
   session?: string;
+  /** Backend IPC command that runs this runtime. */
+  command: string;
+  /**
+   * How earlier successful cells are supplied as context. `script` prepends
+   * plain top-level code (Dafny/Verilog); `lean` hoists imports. Omit for
+   * runtimes that keep their own persistent session.
+   */
+  context?: 'script' | 'lean';
+  /** Whether the backend command accepts a `showValues` flag. */
+  showValues?: boolean;
   /** `ToolStatus` flag that reports whether this runtime is installed. */
   tool: 'sage' | 'python' | 'macaulay2' | 'polymake' | 'oscar' | 'z3' | 'lean' | 'dafny' | 'verilog';
   /** Shared-context group for stale markers (Python and Sage share one). */
@@ -57,6 +67,7 @@ export const RUNTIMES: readonly RuntimeDescriptor[] = [
     executableSetting: 'sagePath',
     executableDefault: 'sage',
     session: 'sage',
+    command: 'run_sage',
     tool: 'sage',
     staleGroup: 'code',
     fence: 'python',
@@ -78,6 +89,7 @@ export const RUNTIMES: readonly RuntimeDescriptor[] = [
     executableSetting: 'pythonPath',
     executableDefault: 'python3',
     session: 'python',
+    command: 'run_python',
     tool: 'python',
     staleGroup: 'code',
     fence: 'python',
@@ -98,6 +110,8 @@ export const RUNTIMES: readonly RuntimeDescriptor[] = [
     executableSetting: 'macaulay2Path',
     executableDefault: 'M2',
     session: 'macaulay2',
+    command: 'run_macaulay2',
+    showValues: true,
     tool: 'macaulay2',
     staleGroup: 'macaulay2',
     fence: 'macaulay2',
@@ -118,6 +132,7 @@ export const RUNTIMES: readonly RuntimeDescriptor[] = [
     executableSetting: 'polymakePath',
     executableDefault: 'polymake',
     session: 'polymake',
+    command: 'run_polymake',
     tool: 'polymake',
     staleGroup: 'polymake',
     fence: 'polymake',
@@ -139,6 +154,8 @@ export const RUNTIMES: readonly RuntimeDescriptor[] = [
     executableSetting: 'juliaPath',
     executableDefault: 'julia',
     session: 'julia',
+    command: 'run_oscar',
+    showValues: true,
     tool: 'oscar',
     staleGroup: 'oscar',
     fence: 'julia',
@@ -160,6 +177,7 @@ export const RUNTIMES: readonly RuntimeDescriptor[] = [
     executableSetting: 'z3Path',
     executableDefault: 'z3',
     session: 'z3',
+    command: 'run_z3',
     tool: 'z3',
     staleGroup: 'z3',
     fence: 'smt2',
@@ -180,6 +198,8 @@ export const RUNTIMES: readonly RuntimeDescriptor[] = [
     executableSetting: 'leanPath',
     executableDefault: 'lean',
     session: 'lean',
+    command: 'run_lean',
+    context: 'lean',
     tool: 'lean',
     staleGroup: 'lean',
     fence: 'lean',
@@ -201,6 +221,8 @@ export const RUNTIMES: readonly RuntimeDescriptor[] = [
     executableSetting: 'dafnyPath',
     executableDefault: 'dafny',
     tool: 'dafny',
+    command: 'run_dafny',
+    context: 'script',
     staleGroup: 'dafny',
     fence: 'dafny',
     meta: 'Dafny',
@@ -221,6 +243,8 @@ export const RUNTIMES: readonly RuntimeDescriptor[] = [
     executableSetting: 'iverilogPath',
     executableDefault: 'iverilog',
     tool: 'verilog',
+    command: 'run_verilog',
+    context: 'script',
     staleGroup: 'verilog',
     fence: 'verilog',
     meta: 'Verilog',

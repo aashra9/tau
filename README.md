@@ -6,7 +6,7 @@ Tau is a Tauri + React desktop prototype for `.tau` notebooks containing Markdow
 
 ## Requirements (macOS Apple Silicon)
 
-- Node.js 20+ and npm
+- Node.js 22.12+ (or a later LTS) and npm
 - Rust toolchain (`rustup`)
 - Xcode Command Line Tools
 - Tauri v2 macOS prerequisites: https://tauri.app/start/prerequisites/
@@ -99,7 +99,7 @@ The default executable is `sage`. If installed with MacPorts or Homebrew and not
 
 ## Python
 
-Python cells use the default executable `python3`. If your Python installation is not on the app's PATH, set the full executable path in Settings (for example `/opt/homebrew/bin/python3`). Python and SageMath cells share one session per notebook, so functions and variables defined in an earlier cell stay available in later cells. Restart the session from the command palette if you want a clean namespace.
+Python cells use the default executable `python3`. If your Python installation is not on the app's PATH, set the full executable path in Settings (for example `/opt/homebrew/bin/python3`). Python and SageMath each keep their own persistent session per notebook, so functions and variables defined in an earlier cell stay available in later cells of the same runtime. Restart the session from the command palette if you want a clean namespace.
 
 ## Macaulay2
 
@@ -154,7 +154,7 @@ A `.tau` file is UTF-8 JSON:
     {"id": "c8", "kind": "z3", "source": "(declare-const x Int)\n(assert (> x 3))\n(check-sat)"},
     {"id": "c9", "kind": "dafny", "source": "method M(x: int) returns (y: int)\n  ensures y == x\n{\n  y := x;\n}"},
     {"id": "c10", "kind": "verilog", "source": "module main;\n  initial begin\n    $display(\"hello\");\n    $finish;\n  end\nendmodule"},
-    {"id": "c9", "kind": "lean", "source": "example : 2 + 2 = 4 := by norm_num"}
+    {"id": "c11", "kind": "lean", "source": "example : 2 + 2 = 4 := by norm_num"}
   ]
 }
 ```

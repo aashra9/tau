@@ -106,7 +106,7 @@ describe('settings', () => {
 describe('cell displays', () => {
   const noop = vi.fn();
 
-  function renderCell(cell: Cell) {
+  function renderCell(cell: Cell, options: { trusted?: boolean } = {}) {
     return render(
       <CellCard
         cell={cell}
@@ -117,6 +117,7 @@ describe('cell displays', () => {
         dragging={false}
         active={false}
         readingMode={false}
+        trusted={options.trusted ?? true}
         collapsed={false}
         canRunFromHere={false}
         canRunAbove={false}
@@ -175,6 +176,35 @@ describe('cell displays', () => {
     expect(frame.tagName).toBe('IFRAME');
     expect(frame.getAttribute('sandbox')).toBe('allow-scripts');
     expect(frame.src.startsWith('blob:')).toBe(true);
+  });
+
+  it('renders SVG displays as an image, never as a document', () => {
+    renderCell({
+      id: 'svg',
+      kind: 'sage',
+      source: 'show(svg_plot)',
+      output: '',
+      displays: [{ mime: 'image/svg+xml', data: '<svg xmlns="http://www.w3.org/2000/svg"></svg>' }],
+    });
+    const image = screen.getByRole('img', { name: 'Cell output' }) as HTMLImageElement;
+    expect(image.src.startsWith('data:image/svg+xml')).toBe(true);
+    expect(document.querySelector('.output-html')).toBeNull();
+  });
+
+  it('hides saved HTML output until the notebook is trusted', () => {
+    renderCell(
+      {
+        id: 'h',
+        kind: 'sage',
+        source: 'P = polytopes.cube()\nP.show()',
+        output: '',
+        fromPreviousSession: true,
+        displays: [{ mime: 'text/html', data: '<html><body>scene</body></html>' }],
+      },
+      { trusted: false },
+    );
+    expect(screen.queryByTitle('Interactive output')).toBeNull();
+    expect(screen.getByText(/hidden until you trust this notebook/i)).toBeTruthy();
   });
 
   it('renders 3D scene displays natively', async () => {

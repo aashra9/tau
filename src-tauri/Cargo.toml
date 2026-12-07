@@ -1,6 +1,6 @@
 [package]
 name = "tau"
-version = "1.2.1"
+version = "1.2.2"
 description = "Local-first mathematical research workspace"
 authors = ["Tau"]
 edition = "2021"

@@ -61,7 +61,7 @@ import {
   uid,
 } from './lib/document';
 import { buildSearchMatches, type SearchMatch } from './lib/search';
-import { RUNTIMES } from './lib/runtimes';
+import { RUNTIMES, runtimeFor } from './lib/runtimes';
 import {
   isDiskConflict,
   knownDocumentStamp,
@@ -172,7 +172,7 @@ export default function App() {
   const [showSettings, setShowSettings] = useState(false);
   const [settingsTab, setSettingsTab] = useState<SettingsTab>(DEFAULT_SETTINGS_TAB);
   const [draggingId, setDraggingId] = useState<string | null>(null);
-  const [pendingDraft, setPendingDraft] = useState<Draft | null>(loadDraft);
+  const [pendingDraft, setPendingDraft] = useState<Draft | null>(null);
   const [recentDocs, setRecentDocs] = useState<RecentDocument[]>(loadRecentDocuments);
   const [runSources, setRunSources] = useState<Record<string, string>>({});
   const runSourcesRef = useRef<Record<string, string>>({});
@@ -232,10 +232,12 @@ export default function App() {
   });
   const focusedCellRef = useRef<string | null>(null);
   const runIdsRef = useRef(new Map<string, string>());
+  const docRunIdRef = useRef<string | null>(null);
   const sessionRef = useRef(uid());
   const runningAllRef = useRef(false);
   const runAllCancelledRef = useRef(false);
   const wasDirtyRef = useRef(false);
+  const draftWarnedRef = useRef(false);
   const dirtyRef = useRef(dirty);
   const savedFlashTimer = useRef<number | null>(null);
   const streamBuffersRef = useRef(new Map<string, string[]>());
@@ -609,22 +611,44 @@ export default function App() {
     };
   }, [askConfirm]);
 
+  // Recover a recovery draft asynchronously (IndexedDB first, then localStorage).
+  useEffect(() => {
+    let cancelled = false;
+    void loadDraft().then((draft) => {
+      // Do not offer a draft over a notebook the user already edited or opened.
+      if (cancelled || !draft || dirtyRef.current) return;
+      if (!isFreshNotebook(docRef.current)) return;
+      setPendingDraft(draft);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
   // Autosave unsaved edits so a crash or accidental quit does not lose the notebook.
   useEffect(() => {
     if (!dirty) {
       if (wasDirtyRef.current) {
         wasDirtyRef.current = false;
-        clearDraft();
+        void clearDraft();
       }
       return;
     }
     wasDirtyRef.current = true;
     const timer = window.setTimeout(() => {
-      saveDraft({
+      void saveDraft({
         doc,
         filePath,
         savedAt: Date.now(),
         fileStamp: filePath ? (knownDocumentStamp(filePath) ?? null) : null,
+      }).then((stored) => {
+        if (stored || draftWarnedRef.current) return;
+        draftWarnedRef.current = true;
+        setNotice({
+          message:
+            'Could not keep a recovery draft because workspace storage is full. Save the notebook to disk.',
+          tone: 'error',
+        });
       });
     }, 600);
     return () => window.clearTimeout(timer);
@@ -727,79 +751,18 @@ export default function App() {
           }
         }
         if (sessionRef.current !== session) return;
-        if (cell.kind === 'sage') {
-          result = await invoke<RunResult>('run_sage', {
-            code: cell.source,
-            executable: settings.sagePath,
-            timeoutSecs: settings.timeoutSecs,
-            runId,
-            session,
-            restricted: settings.restrictedNetwork,
-          });
-        } else if (cell.kind === 'python') {
-          result = await invoke<RunResult>('run_python', {
-            code: cell.source,
-            executable: settings.pythonPath,
-            timeoutSecs: settings.timeoutSecs,
-            runId,
-            session,
-            restricted: settings.restrictedNetwork,
-          });
-        } else if (cell.kind === 'macaulay2') {
-          result = await invoke<RunResult>('run_macaulay2', {
-            code: cell.source,
-            executable: settings.macaulay2Path,
-            timeoutSecs: settings.timeoutSecs,
-            runId,
-            session,
-            restricted: settings.restrictedNetwork,
-            showValues: settings.showValues,
-          });
-        } else if (cell.kind === 'polymake') {
-          result = await invoke<RunResult>('run_polymake', {
-            code: cell.source,
-            executable: settings.polymakePath,
-            timeoutSecs: settings.timeoutSecs,
-            runId,
-            session,
-            restricted: settings.restrictedNetwork,
-          });
-        } else if (cell.kind === 'oscar') {
-          result = await invoke<RunResult>('run_oscar', {
-            code: cell.source,
-            executable: settings.juliaPath,
-            timeoutSecs: settings.timeoutSecs,
-            runId,
-            session,
-            restricted: settings.restrictedNetwork,
-            showValues: settings.showValues,
-          });
-        } else if (cell.kind === 'z3') {
-          result = await invoke<RunResult>('run_z3', {
-            code: cell.source,
-            executable: settings.z3Path,
-            timeoutSecs: settings.timeoutSecs,
-            runId,
-            session,
-            restricted: settings.restrictedNetwork,
-          });
-        } else if (cell.kind === 'dafny' || cell.kind === 'verilog') {
+        const runtime = runtimeFor(cell.kind);
+        if (!runtime) throw new Error(`Unknown runtime: ${cell.kind}`);
+        const commonArgs = {
+          executable: settings[runtime.executableSetting],
+          timeoutSecs: settings.timeoutSecs,
+          runId,
+          restricted: settings.restrictedNetwork,
+        };
+
+        if (runtime.context === 'script') {
           // One-shot runtimes without a REPL: earlier successful, unchanged
           // cells of the same kind are prepended as context.
-          const script =
-            cell.kind === 'dafny'
-              ? {
-                  command: 'run_dafny',
-                  executable: settings.dafnyPath,
-                  label: 'Dafny',
-                  verb: 'verified',
-                }
-              : {
-                  command: 'run_verilog',
-                  executable: settings.iverilogPath,
-                  label: 'Verilog',
-                  verb: 'simulated',
-                };
           const cells = docRef.current.cells;
           const position = cells.findIndex((entry) => entry.id === cell.id);
           const previous: string[] = [];
@@ -817,25 +780,24 @@ export default function App() {
           const merged = mergeScriptSources(previous, cell.source);
           if (merged.included > 0 || contextTruncated) {
             contextInfo = {
-              label: script.label,
-              verb: script.verb,
+              label: runtime.label,
+              verb: cell.kind === 'verilog' ? 'simulated' : 'verified',
               included: merged.included,
               truncated: contextTruncated,
             };
           }
-          result = await invoke<RunResult>(script.command, {
+          result = await invoke<RunResult>(runtime.command, {
+            ...commonArgs,
             code: merged.code,
-            executable: script.executable,
-            timeoutSecs: settings.timeoutSecs,
-            runId,
-            restricted: settings.restrictedNetwork,
           });
           result = {
             ...result,
             stdout: remapScriptOutput(result.stdout, merged.offset),
             stderr: remapScriptOutput(result.stderr, merged.offset),
           };
-        } else {
+        } else if (runtime.context === 'lean') {
+          // Lean is checked as one file per run: earlier successful cells are
+          // hoisted above this cell so imports and definitions are in scope.
           const cells = docRef.current.cells;
           const position = cells.findIndex((entry) => entry.id === cell.id);
           const previous: string[] = [];
@@ -853,26 +815,30 @@ export default function App() {
           const merged = mergeLeanSources(previous, cell.source);
           if (merged.included > 0 || contextTruncated) {
             contextInfo = {
-              label: 'Lean',
+              label: runtime.label,
               verb: 'compiled',
               included: merged.included,
               truncated: contextTruncated,
             };
           }
-          result = await invoke<RunResult>('run_lean', {
+          result = await invoke<RunResult>(runtime.command, {
+            ...commonArgs,
             code: merged.code,
-            executable: settings.leanPath,
             projectDir: settings.leanProject || null,
-            timeoutSecs: settings.timeoutSecs,
-            runId,
             session,
-            restricted: settings.restrictedNetwork,
           });
           result = {
             ...result,
             stdout: remapLeanOutput(result.stdout, merged.offset),
             stderr: remapLeanOutput(result.stderr, merged.offset),
           };
+        } else {
+          result = await invoke<RunResult>(runtime.command, {
+            ...commonArgs,
+            code: cell.source,
+            ...(runtime.session ? { session } : {}),
+            ...(runtime.showValues ? { showValues: settings.showValues } : {}),
+          });
         }
 
         // The notebook changed while this cell was running; drop the result
@@ -1037,11 +1003,23 @@ export default function App() {
     [runSequence],
   );
 
+  const cancelDocument = useCallback(async () => {
+    const runId = docRunIdRef.current;
+    if (!runId) return;
+    try {
+      await invoke('cancel_run', { runId });
+      setNotice({ message: 'Stopping compilation…', tone: 'info' });
+    } catch (error) {
+      setNotice({ message: `Could not cancel: ${error}`, tone: 'error' });
+    }
+  }, []);
+
   const stopAll = useCallback(async () => {
     runAllCancelledRef.current = true;
     const running = docRef.current.cells.filter((cell) => busyRef.current.has(cell.id));
     await Promise.all(running.map((cell) => cancelCell(cell)));
-  }, [cancelCell]);
+    if (docRunIdRef.current) await cancelDocument();
+  }, [cancelCell, cancelDocument]);
 
   const compileCell = useCallback(
     async (cell: Cell) => {
@@ -1108,6 +1086,13 @@ export default function App() {
 
   const compileDocument = useCallback(async () => {
     if (docBusyRef.current) return;
+    if (!trustedRef.current) {
+      setNotice({
+        message: 'This notebook is untrusted. Choose “Trust notebook” before compiling.',
+        tone: 'error',
+      });
+      return;
+    }
     const latexCells = doc.cells.filter((cell) => cell.kind === 'latex');
     if (latexCells.length === 0) {
       setNotice({ message: 'Add a LaTeX cell before compiling a PDF', tone: 'error' });
@@ -1117,6 +1102,8 @@ export default function App() {
     const session = sessionRef.current;
     const body = latexCells.map((cell) => cell.source).join('\n\n');
     const targetId = latexCells[0].id;
+    const runId = uid();
+    docRunIdRef.current = runId;
     docBusyRef.current = true;
     setDocBusy(true);
     patchCell(targetId, { status: 'running', output: 'Compiling document PDF…' });
@@ -1130,16 +1117,21 @@ export default function App() {
         engine: settings.latexPath,
         timeoutSecs: settings.timeoutSecs,
         restricted: settings.restrictedNetwork,
+        runId,
       });
       if (sessionRef.current !== session) return;
       patchCell(targetId, {
         output: selectResultOutput(result),
-        status: result.success ? 'ok' : 'error',
+        status: result.cancelled ? undefined : result.success ? 'ok' : 'error',
       });
       setPdfPath(result.success && result.pdf_path ? result.pdf_path : '');
       setNotice({
-        message: result.success ? 'PDF compiled' : 'LaTeX compilation failed',
-        tone: result.success ? 'success' : 'error',
+        message: result.cancelled
+          ? 'Compilation cancelled'
+          : result.success
+            ? 'PDF compiled'
+            : 'LaTeX compilation failed',
+        tone: result.success ? 'success' : result.cancelled ? 'info' : 'error',
       });
     } catch (error) {
       if (sessionRef.current === session) {
@@ -1148,6 +1140,7 @@ export default function App() {
       }
     } finally {
       if (sessionRef.current === session) {
+        if (docRunIdRef.current === runId) docRunIdRef.current = null;
         docBusyRef.current = false;
         setDocBusy(false);
       }
@@ -1228,7 +1221,7 @@ export default function App() {
       rememberRecent(target, docRef.current.title);
       setDirty(false);
       wasDirtyRef.current = false;
-      clearDraft();
+      void clearDraft();
       setPendingDraft(null);
       flashSaved();
       setNotice({ message: `Saved to ${target}`, tone: 'success' });
@@ -1243,7 +1236,7 @@ export default function App() {
     if (!IN_TAURI) {
       downloadFile(filename, contents);
       setDirty(false);
-      clearDraft();
+      void clearDraft();
       setPendingDraft(null);
       flashSaved();
       setNotice({ message: 'Notebook downloaded', tone: 'success' });
@@ -1320,7 +1313,7 @@ export default function App() {
   }, [pendingDraft, setTrust, syncHistory]);
 
   const discardDraft = useCallback(() => {
-    clearDraft();
+    void clearDraft();
     setPendingDraft(null);
     setNotice({ message: 'Draft discarded', tone: 'info' });
   }, []);
@@ -1348,7 +1341,7 @@ export default function App() {
     }
     setPdfPath('');
     setCollapsedCells([]);
-    clearDraft();
+    void clearDraft();
     setPendingDraft(null);
     historyRef.current = { past: [], future: [] };
     syncHistory();
@@ -2048,26 +2041,40 @@ export default function App() {
   const hasLatex = doc.cells.some((cell) => cell.kind === 'latex');
   const runnableCount = doc.cells.filter(isRunnableCell).length;
   const readyRuntimes = runtimes.filter((runtime) => runtime.available).length;
-  const outlineCells = doc.cells
-    .map((cell, index) => ({ cell, index }))
-    .filter(({ cell }) => {
-      const needle = outlineFilter.trim().toLowerCase();
-      if (!needle) return true;
-      return `${cell.source} ${CELL_LABELS[cell.kind]}`.toLowerCase().includes(needle);
-    });
+  const outlineCells = useMemo(
+    () =>
+      doc.cells
+        .map((cell, index) => ({ cell, index }))
+        .filter(({ cell }) => {
+          const needle = outlineFilter.trim().toLowerCase();
+          if (!needle) return true;
+          return `${cell.source} ${CELL_LABELS[cell.kind]}`.toLowerCase().includes(needle);
+        }),
+    [doc.cells, outlineFilter],
+  );
   const noticeTone = notice.tone;
   const freshNotebook = isFreshNotebook(doc);
-  const changedIds = changedCellIds(doc.cells, runSources);
+  const changedIds = useMemo(
+    () => changedCellIds(doc.cells, runSources),
+    [doc.cells, runSources],
+  );
   const staleIds = useMemo(
     () => new Set(staleCellIds(doc.cells, runSources)),
     [doc.cells, runSources],
   );
-  const hasCodeCells = doc.cells.some((cell) => SESSION_RUNTIMES[cell.kind] !== undefined);
-  const failedCell = doc.cells.find(
-    (cell) => cell.status === 'error' && !busyCells.has(cell.id),
+  const hasCodeCells = useMemo(
+    () => doc.cells.some((cell) => SESSION_RUNTIMES[cell.kind] !== undefined),
+    [doc.cells],
+  );
+  const failedCell = useMemo(
+    () => doc.cells.find((cell) => cell.status === 'error' && !busyCells.has(cell.id)),
+    [doc.cells, busyCells],
   );
 
-  const commands: CommandAction[] = [
+  // Building the palette's full action list (including one entry per cell) is
+  // only worth doing while the palette is open.
+  const commands: CommandAction[] = commandOpen
+    ? [
     {
       id: 'add-cell',
       label: 'Add cell',
@@ -2383,7 +2390,8 @@ export default function App() {
       icon: <CellIcon kind={cell.kind} size={13} />,
       run: () => goToCell(cell.id),
     })),
-  ];
+    ]
+    : [];
 
   return (
     <div className="app" data-density={density} data-reading={readingMode ? 'on' : undefined}>
@@ -2729,11 +2737,16 @@ export default function App() {
             </button>
             <button
               type="button"
-              onClick={() => void compileDocument()}
-              disabled={docBusy || !hasLatex}
+              className={docBusy ? 'stop' : undefined}
+              onClick={() => void (docBusy ? cancelDocument() : compileDocument())}
+              disabled={!hasLatex && !docBusy}
             >
-              {docBusy ? <Loader2 size={14} className="spin" /> : <FileDown size={14} />}
-              <span className="btn-label">{docBusy ? 'Compiling' : 'Compile PDF'}</span>
+              {docBusy ? (
+                <Square size={14} fill="currentColor" />
+              ) : (
+                <FileDown size={14} />
+              )}
+              <span className="btn-label">{docBusy ? 'Stop' : 'Compile PDF'}</span>
             </button>
             {pdfPath && (
               <button type="button" onClick={() => void openPdf()} title={pdfPath}>
@@ -2888,6 +2901,7 @@ export default function App() {
                   dragging={draggingId === cell.id}
                   active={activeCellId === cell.id}
                   readingMode={readingMode}
+                  trusted={trusted}
                   collapsed={collapsedCells.includes(cell.id)}
                   canRunFromHere={doc.cells.slice(index).some(isRunnableCell)}
                   canRunAbove={doc.cells.slice(0, index).some(isRunnableCell)}
@@ -2983,7 +2997,7 @@ export default function App() {
                   type="button"
                   className="session-chip"
                   onClick={() => void restartSession()}
-                  title="Python and SageMath share one session per notebook. Restart it to clear all definitions."
+                  title="Restart every code session for this notebook to clear all definitions and state."
                 >
                   <RotateCcw size={10} /> Restart session
                 </button>
@@ -3016,7 +3030,7 @@ export default function App() {
             setSettings({ ...DEFAULT_SETTINGS });
             setNotice({ message: 'Runtime settings reset', tone: 'info' });
           }}
-          onRecheck={() => void recheckTools()}
+          onRecheck={recheckTools}
           defaultCellLayout={defaultCellLayout}
           onDefaultCellLayoutChange={setDefaultCellLayout}
           onClose={() => setShowSettings(false)}

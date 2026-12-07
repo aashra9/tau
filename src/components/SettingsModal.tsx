@@ -1,23 +1,12 @@
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useRef, useState, type KeyboardEvent } from 'react';
 import { FolderOpen, RefreshCw, X } from 'lucide-react';
 import { open as openDialog } from '@tauri-apps/plugin-dialog';
 import type { CellLayout, RuntimeSettings, ToolStatus } from '../types';
-import { RUNTIMES } from '../lib/runtimes';
+import { RUNTIMES, type RuntimeDescriptor } from '../lib/runtimes';
 import { useModalFocus } from '../lib/modalFocus';
 
 /** One tab per executable cell kind, plus LaTeX and Advanced. */
-export type SettingsTab =
-  | 'sage'
-  | 'python'
-  | 'macaulay2'
-  | 'polymake'
-  | 'oscar'
-  | 'z3'
-  | 'lean'
-  | 'dafny'
-  | 'verilog'
-  | 'latex'
-  | 'advanced';
+export type SettingsTab = RuntimeDescriptor['kind'] | 'latex' | 'advanced';
 
 interface SettingsModalProps {
   settings: RuntimeSettings;
@@ -25,7 +14,7 @@ interface SettingsModalProps {
   initialTab?: SettingsTab;
   onChange: (patch: Partial<RuntimeSettings>) => void;
   onReset: () => void;
-  onRecheck: () => void;
+  onRecheck: () => void | Promise<void>;
   defaultCellLayout: CellLayout | 'auto';
   onDefaultCellLayoutChange: (layout: CellLayout | 'auto') => void;
   onClose: () => void;
@@ -139,16 +128,47 @@ export function SettingsModal({
   const [tab, setTab] = useState<SettingsTab>(initialTab);
   const [checking, setChecking] = useState(false);
   const dialogRef = useRef<HTMLDivElement>(null);
+  const tabsRef = useRef<HTMLDivElement>(null);
   const close = useCallback(() => onClose(), [onClose]);
   useModalFocus(dialogRef, close);
 
   const hasProject = settings.leanProject.trim().length > 0;
   const runtimeTab = RUNTIMES.find((runtime) => runtime.kind === tab);
 
-  const recheck = () => {
+  const recheck = useCallback(async () => {
     setChecking(true);
-    onRecheck();
-    window.setTimeout(() => setChecking(false), 600);
+    try {
+      await onRecheck();
+    } finally {
+      setChecking(false);
+    }
+  }, [onRecheck]);
+
+  const onTabKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    const index = TABS.findIndex((item) => item.id === tab);
+    let next = index;
+    switch (event.key) {
+      case 'ArrowRight':
+        next = (index + 1) % TABS.length;
+        break;
+      case 'ArrowLeft':
+        next = (index - 1 + TABS.length) % TABS.length;
+        break;
+      case 'Home':
+        next = 0;
+        break;
+      case 'End':
+        next = TABS.length - 1;
+        break;
+      default:
+        return;
+    }
+    event.preventDefault();
+    setTab(TABS[next].id);
+    tabsRef.current
+      ?.querySelectorAll<HTMLButtonElement>('[role="tab"]')
+      .item(next)
+      ?.focus();
   };
 
   return (
@@ -171,13 +191,22 @@ export function SettingsModal({
           </button>
         </div>
 
-        <div className="settings-tabs" role="tablist" aria-label="Settings sections">
+        <div
+          ref={tabsRef}
+          className="settings-tabs"
+          role="tablist"
+          aria-label="Settings sections"
+          onKeyDown={onTabKeyDown}
+        >
           {TABS.map((item) => (
             <button
               key={item.id}
+              id={`settings-tab-${item.id}`}
               type="button"
               role="tab"
               aria-selected={tab === item.id}
+              aria-controls="settings-panel"
+              tabIndex={tab === item.id ? 0 : -1}
               className={tab === item.id ? 'active' : ''}
               onClick={() => setTab(item.id)}
             >
@@ -186,7 +215,12 @@ export function SettingsModal({
           ))}
         </div>
 
-        <div className="settings-body" role="tabpanel">
+        <div
+          id="settings-panel"
+          className="settings-body"
+          role="tabpanel"
+          aria-labelledby={`settings-tab-${tab}`}
+        >
           {tab !== 'advanced' && tab !== 'latex' && runtimeTab && (
             <>
               {runtimeTab.kind === 'lean' ? (

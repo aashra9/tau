@@ -80,6 +80,8 @@ interface CellCardProps {
   dragging: boolean;
   active: boolean;
   readingMode: boolean;
+  /** Untrusted notebooks must not execute saved rich HTML output. */
+  trusted: boolean;
   collapsed: boolean;
   canRunFromHere: boolean;
   canRunAbove: boolean;
@@ -117,6 +119,18 @@ function formatDuration(ms: number): string {
 }
 
 /**
+ * Build a data URL for SVG output. An `<img>` never executes scripts embedded
+ * in an SVG, unlike an inline or iframe document. Binary payloads arrive
+ * base64-encoded; a raw XML string is URI-encoded instead.
+ */
+function svgDataUrl(data: string): string {
+  if (data.trimStart().startsWith('<')) {
+    return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(data)}`;
+  }
+  return `data:image/svg+xml;base64,${data}`;
+}
+
+/**
  * Rich HTML output (for example an interactive Sage 3D scene) runs in a
  * sandboxed iframe. A blob URL is used instead of `srcDoc` so the document
  * does not inherit the app's CSP, while the sandbox keeps it from touching
@@ -150,6 +164,7 @@ function CellCardComponent({
   dragging,
   active,
   readingMode,
+  trusted,
   collapsed,
   canRunFromHere,
   canRunAbove,
@@ -1043,6 +1058,13 @@ function CellCardComponent({
                     alt="Cell output"
                     src={`data:image/png;base64,${display.data}`}
                   />
+                ) : display.mime === 'image/svg+xml' ? (
+                  <img
+                    key={`display-${displayIndex}`}
+                    className="output-image"
+                    alt="Cell output"
+                    src={svgDataUrl(display.data)}
+                  />
                 ) : display.mime === SCENE_DISPLAY_MIME ? (
                   <Suspense
                     key={`display-${displayIndex}`}
@@ -1051,7 +1073,17 @@ function CellCardComponent({
                     <Scene3d data={display.data} />
                   </Suspense>
                 ) : display.mime === 'text/html' ? (
-                  <HtmlDisplay key={`display-${displayIndex}`} html={display.data} />
+                  trusted ? (
+                    <HtmlDisplay key={`display-${displayIndex}`} html={display.data} />
+                  ) : (
+                    <div
+                      key={`display-${displayIndex}`}
+                      className="output-html-blocked"
+                      role="note"
+                    >
+                      Saved HTML output is hidden until you trust this notebook.
+                    </div>
+                  )
                 ) : display.mime === 'text/latex' ? (
                   <div key={`display-${displayIndex}`} className="output-latex">
                     <LatexPreview source={`\\[${display.data}\\]`} />

@@ -20,6 +20,22 @@ const MAX_TIMEOUT_SECS: u64 = 3_600;
 const MAX_OUTPUT_BYTES: usize = 2_000_000;
 /// Appended to a stream that exceeded the capture cap, so truncation is visible.
 const OUTPUT_TRUNCATED_MARKER: &[u8] = b"\n[output truncated at 2 MB]\n";
+/// Cap on one line from a persistent session. A child that prints a huge line
+/// without a newline must not be able to grow the reader without bound.
+const MAX_SESSION_LINE_BYTES: usize = 4 * 1024 * 1024;
+/// Cap on a single LSP frame. Language servers never send legitimate frames
+/// this large, and an untrusted `Content-Length` must not request an arbitrary
+/// allocation.
+const MAX_LSP_FRAME_BYTES: usize = 16 * 1024 * 1024;
+/// Cap on LSP header lines, so a server cannot keep sending non-terminating
+/// headers.
+const MAX_LSP_HEADER_BYTES: usize = 8 * 1024;
+/// Refuse to read notebooks larger than this before allocating the whole file.
+const MAX_DOCUMENT_BYTES: u64 = 64 * 1024 * 1024;
+/// Notebook files Tau is willing to read.
+const READ_DOCUMENT_EXTENSIONS: &[&str] = &["tau", "json"];
+/// Files Tau is willing to write (notebooks and Markdown/LaTeX exports).
+const WRITE_DOCUMENT_EXTENSIONS: &[&str] = &["tau", "json", "tex", "md"];
 /// How long a runtime's `--version` probe may run before it is killed.
 const TOOL_PROBE_TIMEOUT: Duration = Duration::from_secs(10);
 
@@ -307,6 +323,64 @@ fn drain_pipe<R: Read>(
     let _ = tx.send(all);
 }
 
+/// Convert one buffered line to text, truncating at [`MAX_SESSION_LINE_BYTES`].
+/// The slice may land inside a multi-byte character; lossy decoding replaces
+/// the partial character rather than failing.
+fn session_line_text(line: &[u8]) -> String {
+    if line.len() <= MAX_SESSION_LINE_BYTES {
+        return String::from_utf8_lossy(line).into_owned();
+    }
+    let mut text = String::from_utf8_lossy(&line[..MAX_SESSION_LINE_BYTES]).into_owned();
+    text.push_str("\n[tau: line truncated at 4 MB]");
+    text
+}
+
+/// Read a long-lived pipe line by line with a hard cap on any single line.
+///
+/// Persistent sessions cannot use `BufReader::lines()`: that grows without
+/// bound when a child writes a very long line with no newline. Once a line
+/// exceeds [`MAX_SESSION_LINE_BYTES`] the buffered prefix is delivered with a
+/// truncation note and the reader keeps draining so the child never blocks on
+/// a full pipe. `on_line` returns false to stop reading (for example when the
+/// receiver has gone away).
+fn for_each_session_line<R: Read>(pipe: R, mut on_line: impl FnMut(&str) -> bool) {
+    let mut reader = BufReader::new(pipe);
+    let mut buffer: Vec<u8> = Vec::new();
+    let mut chunk = [0u8; 8192];
+
+    loop {
+        match reader.read(&mut chunk) {
+            Ok(0) => break,
+            Ok(read) => {
+                buffer.extend_from_slice(&chunk[..read]);
+                while let Some(position) = buffer.iter().position(|byte| *byte == b'\n') {
+                    let mut line: Vec<u8> = buffer.drain(..=position).collect();
+                    if line.last() == Some(&b'\n') {
+                        line.pop();
+                    }
+                    if !on_line(&session_line_text(&line)) {
+                        return;
+                    }
+                }
+                // No newline yet: flush an overlong partial line and keep
+                // draining so the child never blocks on a full pipe.
+                if buffer.len() > MAX_SESSION_LINE_BYTES {
+                    let text = session_line_text(&buffer);
+                    buffer.clear();
+                    if !on_line(&text) {
+                        return;
+                    }
+                }
+            }
+            Err(_) => break,
+        }
+    }
+
+    if !buffer.is_empty() {
+        let _ = on_line(&session_line_text(&buffer));
+    }
+}
+
 /// Run a command while draining stdout/stderr and enforcing a wall-clock timeout.
 ///
 /// `Command::output()` cannot be cancelled, so we spawn the child manually and
@@ -471,8 +545,7 @@ static KERNEL_REQUESTS: AtomicU64 = AtomicU64::new(0);
 static KERNEL_EPOCH: AtomicU64 = AtomicU64::new(0);
 /// PDFs copied out of the LaTeX build directory, so they can be removed when a
 /// newer export replaces them and when the app exits.
-static PDF_EXPORTS: LazyLock<Mutex<Vec<PathBuf>>> =
-    LazyLock::new(|| Mutex::new(Vec::new()));
+static PDF_EXPORTS: LazyLock<Mutex<Vec<PathBuf>>> = LazyLock::new(|| Mutex::new(Vec::new()));
 
 mod drivers;
 
@@ -539,16 +612,7 @@ fn start_session(
     let (tx, lines) = mpsc::channel();
     thread::spawn(move || match reader {
         SessionReader::Lines => {
-            for line in BufReader::new(stdout).lines() {
-                match line {
-                    Ok(line) => {
-                        if tx.send(line).is_err() {
-                            break;
-                        }
-                    }
-                    Err(_) => break,
-                }
-            }
+            for_each_session_line(stdout, |line| tx.send(line.to_string()).is_ok());
         }
         SessionReader::LspFrames => {
             let mut reader = BufReader::new(stdout);
@@ -559,6 +623,9 @@ fn start_session(
                     match reader.read_line(&mut header) {
                         Ok(0) | Err(_) => return,
                         Ok(_) => {}
+                    }
+                    if header.len() > MAX_LSP_HEADER_BYTES {
+                        return;
                     }
                     let header = header.trim_end();
                     if header.is_empty() {
@@ -571,6 +638,9 @@ fn start_session(
                     }
                 }
                 let Some(length) = length else { continue };
+                if length > MAX_LSP_FRAME_BYTES {
+                    return;
+                }
                 let mut body = vec![0u8; length];
                 if reader.read_exact(&mut body).is_err() {
                     return;
@@ -588,14 +658,15 @@ fn start_session(
     let stderr_log = Arc::new(Mutex::new(String::new()));
     let log = stderr_log.clone();
     thread::spawn(move || {
-        for line in BufReader::new(stderr).lines().map_while(Result::ok) {
+        for_each_session_line(stderr, |line| {
             if let Ok(mut log) = log.lock() {
                 if log.len() < 4_000 {
-                    log.push_str(&line);
+                    log.push_str(line);
                     log.push('\n');
                 }
             }
-        }
+            true
+        });
     });
 
     Ok(Kernel {
@@ -730,6 +801,40 @@ struct RunContext<'a> {
     restricted: Option<bool>,
 }
 
+/// The `<notebook session>:<runtime>:` prefix shared by every kernel key for a
+/// given runtime. The executable and sandbox mode are appended after it, so a
+/// settings change produces a different key but the same prefix.
+fn kernel_prefix(key: &str) -> Option<String> {
+    let mut parts = key.splitn(3, ':');
+    let session = parts.next()?;
+    let runtime = parts.next()?;
+    if session.is_empty() || runtime.is_empty() {
+        return None;
+    }
+    Some(format!("{session}:{runtime}:"))
+}
+
+/// Stop older sessions for the same notebook + runtime when a settings change
+/// (executable path or sandbox mode) produced a new kernel key.
+fn evict_older_kernels(kernels: &mut HashMap<String, KernelEntry>, key: &str) {
+    let Some(prefix) = kernel_prefix(key) else {
+        return;
+    };
+    let stale: Vec<String> = kernels
+        .keys()
+        .filter(|existing| existing.starts_with(&prefix) && existing.as_str() != key)
+        .cloned()
+        .collect();
+    for stale_key in stale {
+        if let Some((_, child, _)) = kernels.remove(&stale_key) {
+            if let Ok(mut child) = child.lock() {
+                let _ = child.kill();
+                let _ = child.wait();
+            }
+        }
+    }
+}
+
 /// Run code inside the persistent session for `key`, starting one if needed.
 fn run_in_kernel(
     key: &str,
@@ -763,6 +868,10 @@ fn run_in_kernel(
                     .map_err(|_| "The code session is unavailable".to_string())?
                     .child
                     .clone();
+                // Changing the executable or sandbox mode creates a new key.
+                // Stop the old session for the same notebook + runtime instead
+                // of leaving it running under the previous key.
+                evict_older_kernels(&mut kernels, key);
                 // Read the epoch while holding the map lock so a concurrent
                 // reset either sees this entry or is ordered before it.
                 let epoch = KERNEL_EPOCH.load(Ordering::SeqCst);
@@ -2112,6 +2221,7 @@ fn run_in_raw_session(
                     .map_err(|_| format!("The {label} session is unavailable"))?
                     .child
                     .clone();
+                evict_older_kernels(&mut kernels, key);
                 let epoch = KERNEL_EPOCH.load(Ordering::SeqCst);
                 kernels.insert(key.to_string(), (kernel.clone(), child, epoch));
                 kernel
@@ -2127,8 +2237,12 @@ fn run_in_raw_session(
     while kernel.lines.try_recv().is_ok() {}
 
     let sentinel = format!(
-        "TAU_DONE_{}",
-        KERNEL_REQUESTS.fetch_add(1, Ordering::Relaxed)
+        "TAU_DONE_{}_{}",
+        KERNEL_REQUESTS.fetch_add(1, Ordering::Relaxed),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|duration| duration.as_nanos())
+            .unwrap_or_default()
     );
     let setup = spec.setup.unwrap_or("");
     let sentinel_text = (spec.sentinel)(&sentinel);
@@ -2650,6 +2764,50 @@ fn file_stamp(path: &std::path::Path) -> Option<FileStamp> {
     })
 }
 
+fn document_extension(path: &std::path::Path) -> Option<String> {
+    path.extension()
+        .and_then(|extension| extension.to_str())
+        .map(|extension| extension.to_ascii_lowercase())
+}
+
+/// Only notebooks (and JSON exports) may be read. This keeps a compromised
+/// renderer from using `read_document` to exfiltrate arbitrary local files.
+fn check_readable_document(path: &str) -> Result<(), String> {
+    let extension = document_extension(std::path::Path::new(path));
+    if extension
+        .as_deref()
+        .map(|extension| READ_DOCUMENT_EXTENSIONS.contains(&extension))
+        .unwrap_or(false)
+    {
+        Ok(())
+    } else {
+        Err(format!(
+            "Refusing to read {path}: Tau only opens .tau and .json notebooks."
+        ))
+    }
+}
+
+/// Exports use the same writer, so allow Markdown and LaTeX destinations too.
+fn check_writable_document(path: &str, length: usize) -> Result<(), String> {
+    let extension = document_extension(std::path::Path::new(path));
+    if !extension
+        .as_deref()
+        .map(|extension| WRITE_DOCUMENT_EXTENSIONS.contains(&extension))
+        .unwrap_or(false)
+    {
+        return Err(format!(
+            "Refusing to write {path}: Tau only saves .tau, .json, .tex, and .md files."
+        ));
+    }
+    if length as u64 > MAX_DOCUMENT_BYTES {
+        return Err(format!(
+            "Refusing to write {path}: the document is {} bytes, which exceeds the {} byte limit.",
+            length, MAX_DOCUMENT_BYTES
+        ));
+    }
+    Ok(())
+}
+
 #[derive(Serialize)]
 struct DocumentSnapshot {
     text: String,
@@ -2658,6 +2816,19 @@ struct DocumentSnapshot {
 
 #[tauri::command]
 fn read_document(path: String) -> Result<DocumentSnapshot, String> {
+    check_readable_document(&path)?;
+    let metadata =
+        std::fs::metadata(&path).map_err(|error| format!("Could not read {path}: {error}"))?;
+    if !metadata.is_file() {
+        return Err(format!("Could not read {path}: it is not a file."));
+    }
+    if metadata.len() > MAX_DOCUMENT_BYTES {
+        return Err(format!(
+            "Refusing to read {path}: the notebook is {} bytes, which exceeds the {} byte limit.",
+            metadata.len(),
+            MAX_DOCUMENT_BYTES
+        ));
+    }
     let text = std::fs::read_to_string(&path)
         .map_err(|error| format!("Could not read {path}: {error}"))?;
     // Read the stamp immediately so the content and fingerprint describe the
@@ -2678,6 +2849,7 @@ fn write_document(
     guard: Option<bool>,
     expected: Option<FileStamp>,
 ) -> Result<Option<FileStamp>, String> {
+    check_writable_document(&path, contents.len())?;
     let target = PathBuf::from(&path);
     if guard.unwrap_or(false) {
         let current = file_stamp(&target);
@@ -2745,6 +2917,24 @@ fn open_path(path: String) -> Result<(), String> {
         return Err(format!("File does not exist: {path}"));
     }
 
+    // Only Tau's own PDF exports may be opened by the OS. Anything else could
+    // launch an application or script chosen by notebook content.
+    let canonical = candidate
+        .canonicalize()
+        .map_err(|error| format!("Could not open {path}: {error}"))?;
+    let temp = std::env::temp_dir();
+    let canonical_temp = temp.canonicalize().unwrap_or(temp);
+    let name = canonical
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or_default();
+    let is_export = name.starts_with("tau-export-") && name.ends_with(".pdf");
+    if !canonical.starts_with(&canonical_temp) || !is_export {
+        return Err(format!(
+            "Refusing to open {path}: only PDFs exported by Tau can be opened."
+        ));
+    }
+
     #[cfg(target_os = "macos")]
     let mut command = Command::new("open");
     #[cfg(target_os = "windows")]
@@ -2756,8 +2946,12 @@ fn open_path(path: String) -> Result<(), String> {
     #[cfg(all(unix, not(target_os = "macos")))]
     let mut command = Command::new("xdg-open");
 
+    // `--` stops a path that begins with `-` from being parsed as an option.
+    #[cfg(not(target_os = "windows"))]
+    command.arg("--");
+
     command
-        .arg(&path)
+        .arg(&canonical)
         .spawn()
         .map(|_| ())
         .map_err(|error| format!("Could not open {path}: {error}"))
@@ -3779,8 +3973,8 @@ TauRich()"#;
     fn caps_runaway_output() {
         let mut command = Command::new("/bin/sh");
         command.args(["-c", "yes tau | head -c 3000000"]);
-        let result = run_command(command, Duration::from_secs(10), None, None)
-            .expect("command should run");
+        let result =
+            run_command(command, Duration::from_secs(10), None, None).expect("command should run");
         assert!(result.stdout.len() <= MAX_OUTPUT_BYTES);
         assert!(result.stdout.ends_with("[output truncated at 2 MB]\n"));
     }
@@ -3798,14 +3992,25 @@ TauRich()"#;
             None,
         )
         .expect("document should write");
-        assert_eq!(std::fs::read_to_string(&path).expect("saved file"), contents);
+        assert_eq!(
+            std::fs::read_to_string(&path).expect("saved file"),
+            contents
+        );
 
         let leftovers: Vec<_> = std::fs::read_dir(dir.path())
             .expect("list temp dir")
             .filter_map(Result::ok)
-            .filter(|entry| entry.file_name().to_string_lossy().starts_with(".tau-save-"))
+            .filter(|entry| {
+                entry
+                    .file_name()
+                    .to_string_lossy()
+                    .starts_with(".tau-save-")
+            })
             .collect();
-        assert!(leftovers.is_empty(), "temporary staging files should be renamed or removed");
+        assert!(
+            leftovers.is_empty(),
+            "temporary staging files should be renamed or removed"
+        );
     }
 
     #[test]
@@ -3814,14 +4019,9 @@ TauRich()"#;
         let path = dir.path().join("note.tau");
         let path_string = path.to_string_lossy().into_owned();
 
-        let first = write_document(
-            path_string.clone(),
-            "first".to_string(),
-            Some(true),
-            None,
-        )
-        .expect("initial guarded write")
-        .expect("stamp returned");
+        let first = write_document(path_string.clone(), "first".to_string(), Some(true), None)
+            .expect("initial guarded write")
+            .expect("stamp returned");
         assert_eq!(first, file_stamp(&path).expect("stamp on disk"));
 
         // Simulate another editor changing the file after we saved it.
@@ -3867,6 +4067,51 @@ TauRich()"#;
         assert_eq!(export_pid("tau-export-.pdf"), None);
     }
 
+    #[test]
+    fn document_guards_limit_extensions_and_size() {
+        assert!(check_readable_document("/tmp/notes.tau").is_ok());
+        assert!(check_readable_document("/tmp/notes.TAU").is_ok());
+        assert!(check_readable_document("/tmp/notes.json").is_ok());
+        assert!(check_readable_document("/tmp/notes.txt").is_err());
+        assert!(check_readable_document("/tmp/notes").is_err());
+
+        assert!(check_writable_document("/tmp/notes.tau", 10).is_ok());
+        assert!(check_writable_document("/tmp/notes.md", 10).is_ok());
+        assert!(check_writable_document("/tmp/notes.tex", 10).is_ok());
+        assert!(check_writable_document("/tmp/notes.sh", 10).is_err());
+        assert!(
+            check_writable_document("/tmp/notes.tau", (MAX_DOCUMENT_BYTES + 1) as usize).is_err()
+        );
+    }
+
+    #[test]
+    fn kernel_prefix_groups_sessions_without_runtime_settings() {
+        assert_eq!(
+            kernel_prefix("notebook-1:sage:sage:false").as_deref(),
+            Some("notebook-1:sage:")
+        );
+        assert_eq!(kernel_prefix("single").as_deref(), None);
+        assert_eq!(kernel_prefix(":sage:").as_deref(), None);
+    }
+
+    #[test]
+    fn session_line_reader_bounds_oversized_lines() {
+        let mut data = vec![b'a'; MAX_SESSION_LINE_BYTES + 16];
+        data.extend_from_slice(b"\nafter\n");
+        let mut lines: Vec<String> = Vec::new();
+        for_each_session_line(std::io::Cursor::new(data), |line| {
+            lines.push(line.to_string());
+            true
+        });
+        assert!(
+            lines
+                .iter()
+                .any(|line| line.contains("[tau: line truncated at 4 MB]")),
+            "an oversized line should be truncated"
+        );
+        assert_eq!(lines.last().map(String::as_str), Some("after"));
+    }
+
     #[cfg(unix)]
     #[test]
     fn sweep_removes_stale_pdf_exports_but_keeps_live_ones() {
@@ -3883,7 +4128,10 @@ TauRich()"#;
 
         sweep_stale_pdf_exports_in(dir.path());
 
-        assert!(!stale.exists(), "stale exports from crashed runs are removed");
+        assert!(
+            !stale.exists(),
+            "stale exports from crashed runs are removed"
+        );
         assert!(live.exists(), "the current process's export is kept");
         assert!(unrelated.exists(), "unrelated files are left alone");
     }

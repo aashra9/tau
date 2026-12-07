@@ -98,6 +98,7 @@ test('rich displays survive a save and load round-trip', () => {
       output: '',
       displays: [
         { mime: 'image/png', data: 'aGVsbG8=' },
+        { mime: 'image/svg+xml', data: '<svg xmlns="http://www.w3.org/2000/svg"></svg>' },
         { mime: 'text/latex', data: '\\frac{1}{3} x^{3}' },
         { mime: 'text/html', data: '<html>scene</html>' },
         { mime: 'application/vnd.tau.scene3d+json', data: '{"bounds":[]}' },
@@ -108,6 +109,7 @@ test('rich displays survive a save and load round-trip', () => {
   const parsed = parseDocument(JSON.stringify(saved));
   assert.deepEqual(parsed.cells[0].displays, [
     { mime: 'image/png', data: 'aGVsbG8=' },
+    { mime: 'image/svg+xml', data: '<svg xmlns="http://www.w3.org/2000/svg"></svg>' },
     { mime: 'text/latex', data: '\\frac{1}{3} x^{3}' },
     { mime: 'text/html', data: '<html>scene</html>' },
     { mime: 'application/vnd.tau.scene3d+json', data: '{"bounds":[]}' },
@@ -120,7 +122,7 @@ test('rich displays survive a save and load round-trip', () => {
     { mime: 'text/latex', data: 42 },
   );
   const filtered = parseDocument(JSON.stringify(saved));
-  assert.equal(filtered.cells[0].displays?.length, 4);
+  assert.equal(filtered.cells[0].displays?.length, 5);
 });
 
 test('Macaulay2, Polymake, Oscar, and Z3 cells survive a save and load round-trip', () => {
@@ -181,7 +183,12 @@ test('parsing truncates an overlarge title instead of rejecting the file', () =>
 test('filenames are slugged and extensions are only added when missing', () => {
   assert.equal(documentFilename('Untitled mathematical research', 'tau'), 'Untitled-mathematical-research.tau');
   assert.equal(documentFilename('  ', 'md'), 'untitled.md');
+  assert.equal(documentFilename('Théorème de Stokes', 'tau'), 'Theoreme-de-Stokes.tau');
+  assert.equal(documentFilename('数学ノート', 'tau'), '数学ノート.tau');
   assert.equal(ensureExtension('/notes/algebra.tau', 'tau'), '/notes/algebra.tau');
+  assert.equal(ensureExtension('/notes/algebra.TAU', 'tau'), '/notes/algebra.TAU');
   assert.equal(ensureExtension('/notes/algebra', 'tau'), '/notes/algebra.tau');
+  assert.equal(ensureExtension('/notes/report.final', 'tau'), '/notes/report.final.tau');
+  assert.equal(ensureExtension('/notes/report.md', 'tau'), '/notes/report.md.tau');
   assert.equal(ensureExtension('/notes/my.folder/algebra', 'md'), '/notes/my.folder/algebra.md');
 });
