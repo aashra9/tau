@@ -10,9 +10,9 @@ npm install
 npm run tauri dev
 ```
 
-Node 22.12+ and a Rust toolchain are required; see the README for the runtime
-prerequisites (SageMath, Lean, and friends are optional and only needed to
-exercise their cells).
+Node 22.18+ (see `.nvmrc` for the version CI uses) and a Rust toolchain are
+required; see the README for the runtime prerequisites (SageMath, Lean, and
+friends are optional and only needed to exercise their cells).
 
 ## Before opening a pull request
 

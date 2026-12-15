@@ -12,7 +12,7 @@ Tau is currently developed and tested on macOS (Apple Silicon).
 
 Install these first:
 
-- **Node.js 22.12+** (or a later LTS) and npm
+- **Node.js 22.18+** (or a later LTS) and npm
 - **Rust** via `rustup`
 - **Xcode Command Line Tools**
 - **Tauri v2 prerequisites**: <https://tauri.app/start/prerequisites/>
@@ -119,7 +119,7 @@ Open <http://127.0.0.1:1420>. Native Open/Save falls back to a file picker/downl
 npm run typecheck   # TypeScript
 npm run check       # TypeScript + cargo check
 npm run test:rust   # Rust unit tests
-npm run test:lib    # Pure TypeScript helpers (Node 22.6+)
+npm run test:lib    # Pure TypeScript helpers (Node 22.18+)
 npm run test:ui     # React component smoke tests (Vitest + jsdom)
 npm run build       # frontend production build
 ```

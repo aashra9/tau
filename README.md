@@ -9,7 +9,7 @@ Tau is a Tauri + React desktop prototype for `.tau` notebooks containing Markdow
 The release build is a universal binary, so Apple Silicon and Intel Macs are
 both supported. The instructions below assume a standard macOS toolchain.
 
-- Node.js 22.12+ (or a later LTS) and npm
+- Node.js 22.18+ (or a later LTS) and npm
 - Rust toolchain (`rustup`)
 - Xcode Command Line Tools
 - Tauri v2 macOS prerequisites: https://tauri.app/start/prerequisites/
@@ -55,7 +55,7 @@ npm run format      # Biome lint + format, applying fixes
 npm run build       # Type-check and produce the frontend bundle
 npm run check       # TypeScript + cargo check
 npm run test:rust   # Rust unit tests (timeouts, command execution)
-npm run test:lib    # Pure TypeScript helpers (needs Node 22.6+ for type stripping)
+npm run test:lib    # Pure TypeScript helpers (needs Node 22.18+ for type stripping)
 npm run test:ui     # Component and app tests (Vitest + Testing Library)
 ```
 
