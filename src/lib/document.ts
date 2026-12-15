@@ -1,6 +1,6 @@
-import { STORAGE_KEYS } from './storageKeys';
-import { RUNTIME_EXECUTABLE_DEFAULTS, RUNTIMES, type RuntimeExecutableSetting } from './runtimes';
 import type { Cell, CellKind, RuntimeSettings, TauDocument } from '../types';
+import { RUNTIME_EXECUTABLE_DEFAULTS, RUNTIMES, type RuntimeExecutableSetting } from './runtimes';
+import { STORAGE_KEYS } from './storageKeys';
 
 export const CELL_KINDS: readonly CellKind[] = [
   'text',
@@ -253,6 +253,11 @@ export function serializeDocument(doc: TauDocument): TauDocument {
       return persisted;
     }),
   };
+}
+
+/** The final path component, for display next to a full path. */
+export function baseName(path: string): string {
+  return path.split(/[\\/]/).pop() || path;
 }
 
 export function documentFilename(title: string, extension: string): string {

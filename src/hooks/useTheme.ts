@@ -1,4 +1,4 @@
-import { useEffect, useState, type Dispatch, type SetStateAction } from 'react';
+import { type Dispatch, type SetStateAction, useEffect, useState } from 'react';
 import { applyTheme, loadTheme, saveTheme, type Theme } from '../lib/theme';
 
 /** Theme state, persisted and applied to the document root. */

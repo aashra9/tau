@@ -15,6 +15,10 @@ export function documentSize(doc: TauDocument): number {
   let size = (doc.title?.length ?? 0) + 64;
   for (const cell of doc.cells) {
     size += (cell.source?.length ?? 0) + (cell.output?.length ?? 0) + 64;
+    // Rich displays (base64 plots) are often the largest thing a cell holds.
+    for (const display of cell.displays ?? []) {
+      size += display.data.length + display.mime.length;
+    }
   }
   return size;
 }
@@ -29,7 +33,9 @@ export function trimHistory(history: HistoryStacks): void {
     let total = 0;
     for (const doc of stack) total += documentSize(doc);
     while (stack.length > 1 && total > HISTORY_BYTE_BUDGET) {
-      total -= documentSize(stack.shift()!);
+      const oldest = stack.shift();
+      if (!oldest) break;
+      total -= documentSize(oldest);
     }
   }
 }

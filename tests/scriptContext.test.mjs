@@ -1,9 +1,6 @@
-import test from 'node:test';
 import assert from 'node:assert/strict';
-import {
-  mergeScriptSources,
-  remapScriptOutput,
-} from '../src/lib/scriptContext.ts';
+import test from 'node:test';
+import { mergeScriptSources, remapScriptOutput } from '../src/lib/scriptContext.ts';
 
 test('a first cell runs unchanged with no context', () => {
   const merged = mergeScriptSources([], 'R = QQ[x]\nI = ideal(x)');
@@ -48,10 +45,7 @@ test('diagnostics in prepended context are dropped', () => {
 });
 
 test('polymake perl-style locations are shifted', () => {
-  const output = [
-    'at /tmp/tau-abc.pl line 2.',
-    'at /tmp/tau-abc.pl line 7.',
-  ].join('\n');
+  const output = ['at /tmp/tau-abc.pl line 2.', 'at /tmp/tau-abc.pl line 7.'].join('\n');
   assert.equal(remapScriptOutput(output, 4), 'at /tmp/tau-abc.pl line 3.');
 });
 

@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.2.3
+
+Hardening, refactoring, and tooling:
+
+- Fixed data-loss edges: run results now mark the notebook dirty, document switches keep the synchronous document ref in sync, and restarting a session clears stale run state.
+- Blocked global shortcuts behind modal confirmations, isolated each cell with an error boundary, and validated 3D scene payloads before building them.
+- Removed kernel-startup stalls caused by the global session lock, made cancellation race-free, isolated child process groups, bounded version probes and driver buffers, and hardened LSP framing.
+- Split the Rust backend into modules (process, kernels, commands, documents, tools, tests) and extracted CellDisplays, StatusBar, StarterPanel, useStreamOutput, and useNotebookHistory on the frontend.
+- Added Biome linting and formatting, clippy and frontend-build checks in CI, Dependabot, SECURITY.md, CONTRIBUTING.md, and a proprietary LICENSE.
+- Expanded test coverage (ANSI parsing, drafts, autosave conflicts, previews, app flows, kernel reuse).
+
 ## 1.2.2
 
 Security and reliability hardening:

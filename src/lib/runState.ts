@@ -12,11 +12,7 @@ export function isRunnableCell(cell: Cell): boolean {
  * What the user needs to know about a cell right now.
  * `changed` means the source was edited since its last completed run.
  */
-export function cellRunMark(
-  cell: Cell,
-  lastRunSource: string | undefined,
-  busy = false,
-): RunMark {
+export function cellRunMark(cell: Cell, lastRunSource: string | undefined, busy = false): RunMark {
   if (!isRunnableCell(cell)) return 'idle';
   if (busy || cell.status === 'running') return 'running';
   if (lastRunSource !== undefined && lastRunSource !== cell.source) return 'changed';

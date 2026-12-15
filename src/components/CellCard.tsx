@@ -1,17 +1,4 @@
 import {
-  lazy,
-  memo,
-  Suspense,
-  useCallback,
-  useEffect,
-  useRef,
-  useState,
-  type DragEvent as ReactDragEvent,
-  type KeyboardEvent as ReactKeyboardEvent,
-  type MouseEvent as ReactMouseEvent,
-  type PointerEvent as ReactPointerEvent,
-} from 'react';
-import {
   AlertTriangle,
   ArrowDown,
   ArrowUp,
@@ -40,31 +27,39 @@ import {
   Trash2,
   WrapText,
 } from 'lucide-react';
-import type { Cell, CellKind, CellLayout } from '../types';
-import { CELL_KINDS, CELL_LABELS, SCENE_DISPLAY_MIME, cellEditorLabel } from '../lib/document';
+import {
+  memo,
+  type DragEvent as ReactDragEvent,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type MouseEvent as ReactMouseEvent,
+  type PointerEvent as ReactPointerEvent,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+} from 'react';
 import { parseAnsi } from '../lib/ansi';
-import { diagnosticOffset, parseLeanDiagnostics } from '../lib/lean';
-import { loadPreference, savePreference } from '../lib/preferences';
-import { STORAGE_KEYS } from '../lib/storageKeys';
-import { cellToMarkdown } from '../lib/exportMarkdown';
-import { isRunnableCell, runMarkLabel, type RunMark } from '../lib/runState';
-import { runtimeFor } from '../lib/runtimes';
+import { CELL_KINDS, CELL_LABELS, cellEditorLabel } from '../lib/document';
 import {
   continueMarkdownList,
+  type EditorEdit,
   handleBackspacePair,
   handleNewline,
   handlePairKey,
   indentSelection,
   wrapInline,
-  type EditorEdit,
 } from '../lib/editorAssist';
+import { cellToMarkdown } from '../lib/exportMarkdown';
+import { diagnosticOffset, parseLeanDiagnostics } from '../lib/lean';
+import { loadPreference, savePreference } from '../lib/preferences';
+import { isRunnableCell, type RunMark, runMarkLabel } from '../lib/runState';
+import { runtimeFor } from '../lib/runtimes';
+import { STORAGE_KEYS } from '../lib/storageKeys';
+import type { Cell, CellKind, CellLayout } from '../types';
+import { CellDisplays } from './CellDisplays';
 import { CellIcon } from './CellIcon';
 import { LatexPreview, MarkdownPreview } from './Previews';
 import type { SettingsTab } from './SettingsModal';
-// Three.js is heavy and only needed when a notebook contains 3D output.
-const Scene3d = lazy(() =>
-  import('./Scene3d').then((module) => ({ default: module.Scene3d })),
-);
 
 const OUTPUT_PREVIEW_LINES = 24;
 
@@ -118,40 +113,13 @@ function formatDuration(ms: number): string {
   return `${minutes}m ${seconds}s`;
 }
 
-/**
- * Build a data URL for SVG output. An `<img>` never executes scripts embedded
- * in an SVG, unlike an inline or iframe document. Binary payloads arrive
- * base64-encoded; a raw XML string is URI-encoded instead.
- */
-function svgDataUrl(data: string): string {
-  if (data.trimStart().startsWith('<')) {
-    return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(data)}`;
-  }
-  return `data:image/svg+xml;base64,${data}`;
-}
-
-/**
- * Rich HTML output (for example an interactive Sage 3D scene) runs in a
- * sandboxed iframe. A blob URL is used instead of `srcDoc` so the document
- * does not inherit the app's CSP, while the sandbox keeps it from touching
- * the app or its Tauri APIs.
- */
-function HtmlDisplay({ html }: { html: string }) {
-  const [url, setUrl] = useState('');
-  useEffect(() => {
-    const blobUrl = URL.createObjectURL(new Blob([html], { type: 'text/html' }));
-    setUrl(blobUrl);
-    return () => URL.revokeObjectURL(blobUrl);
-  }, [html]);
-  if (!url) return null;
-  return (
-    <iframe
-      className="output-html"
-      title="Interactive output"
-      sandbox="allow-scripts"
-      src={url}
-    />
-  );
+/** Remove hold-to-drag indicators left on any card by a previous gesture. */
+function clearHoldIndicators(): void {
+  document
+    .querySelectorAll('.cell-card.hold-drop-before, .cell-card.hold-drop-after')
+    .forEach((element) => {
+      element.classList.remove('hold-drop-before', 'hold-drop-after');
+    });
 }
 
 function CellCardComponent({
@@ -206,9 +174,7 @@ function CellCardComponent({
   const [expandOutput, setExpandOutput] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [kindMenuOpen, setKindMenuOpen] = useState(false);
-  const [wrapOutput, setWrapOutput] = useState(() =>
-    loadPreference(STORAGE_KEYS.outputWrap, true),
-  );
+  const [wrapOutput, setWrapOutput] = useState(() => loadPreference(STORAGE_KEYS.outputWrap, true));
   const [dropPosition, setDropPosition] = useState<DropPosition | null>(null);
   const [holding, setHolding] = useState(false);
   const cardRef = useRef<HTMLElement | null>(null);
@@ -255,8 +221,7 @@ function CellCardComponent({
     /not found|no such file|command not found|executable|mathlib|olean|enoent|spawn|path/i.test(
       cell.output ?? '',
     );
-  const diagnostics =
-    cell.kind === 'lean' && cell.output ? parseLeanDiagnostics(cell.output) : [];
+  const diagnostics = cell.kind === 'lean' && cell.output ? parseLeanDiagnostics(cell.output) : [];
   const outputLines = cell.output ? cell.output.split('\n') : [];
   const outputLineCount = outputLines.length;
   const outputTruncated = !expandOutput && outputLineCount > OUTPUT_PREVIEW_LINES;
@@ -290,6 +255,11 @@ function CellCardComponent({
     };
     const closeOnEscape = (event: KeyboardEvent) => {
       if (event.key !== 'Escape') return;
+      // Return focus to the trigger that opened the menu.
+      if (menuOpen)
+        menuRef.current?.querySelector<HTMLElement>('button[aria-haspopup="menu"]')?.focus();
+      if (kindMenuOpen)
+        kindMenuRef.current?.querySelector<HTMLElement>('button[aria-haspopup="menu"]')?.focus();
       setMenuOpen(false);
       setKindMenuOpen(false);
     };
@@ -300,6 +270,15 @@ function CellCardComponent({
       document.removeEventListener('keydown', closeOnEscape);
     };
   }, [menuOpen, kindMenuOpen]);
+
+  // Move focus into an open menu, as the ARIA menu pattern expects.
+  useEffect(() => {
+    if (menuOpen) menuRef.current?.querySelector<HTMLElement>('[role^="menuitem"]')?.focus();
+  }, [menuOpen]);
+  useEffect(() => {
+    if (kindMenuOpen)
+      kindMenuRef.current?.querySelector<HTMLElement>('[role^="menuitem"]')?.focus();
+  }, [kindMenuOpen]);
 
   useEffect(() => {
     savePreference(STORAGE_KEYS.outputWrap, wrapOutput);
@@ -321,11 +300,7 @@ function CellCardComponent({
     if (event.nativeEvent.isComposing) return;
     const mod = event.metaKey || event.ctrlKey;
     const modEnter = mod && event.key === 'Enter';
-    const shiftEnter =
-      event.key === 'Enter' &&
-      event.shiftKey &&
-      !mod &&
-      !event.altKey;
+    const shiftEnter = event.key === 'Enter' && event.shiftKey && !mod && !event.altKey;
 
     if (modEnter || shiftEnter) {
       if (executable) {
@@ -352,7 +327,12 @@ function CellCardComponent({
     }
 
     // Inline emphasis for Markdown prose.
-    if (mod && !event.altKey && (event.key === 'b' || event.key === 'i') && cell.kind === 'markdown') {
+    if (
+      mod &&
+      !event.altKey &&
+      (event.key === 'b' || event.key === 'i') &&
+      cell.kind === 'markdown'
+    ) {
       event.preventDefault();
       applyEdit(wrapInline(state, event.key === 'b' ? '**' : '*'));
       return;
@@ -367,7 +347,7 @@ function CellCardComponent({
     if (event.key === 'Enter' && !mod && !event.altKey && !event.shiftKey) {
       const edit =
         cell.kind === 'markdown' || cell.kind === 'text'
-          ? continueMarkdownList(state) ?? handleNewline(state, cell.kind)
+          ? (continueMarkdownList(state) ?? handleNewline(state, cell.kind))
           : handleNewline(state, cell.kind);
       if (edit) {
         event.preventDefault();
@@ -410,12 +390,6 @@ function CellCardComponent({
     }
     if (window.getSelection()?.toString()) return;
     onToggleCollapsed(cell.id);
-  };
-
-  const clearHoldIndicators = () => {
-    document
-      .querySelectorAll('.cell-card.hold-drop-before, .cell-card.hold-drop-after')
-      .forEach((element) => element.classList.remove('hold-drop-before', 'hold-drop-after'));
   };
 
   const endHold = useCallback(
@@ -559,8 +533,7 @@ function CellCardComponent({
     event.preventDefault();
     event.dataTransfer.dropEffect = 'move';
     const rect = event.currentTarget.getBoundingClientRect();
-    const position: DropPosition =
-      event.clientY < rect.top + rect.height / 2 ? 'before' : 'after';
+    const position: DropPosition = event.clientY < rect.top + rect.height / 2 ? 'before' : 'after';
     if (position !== dropPosition) setDropPosition(position);
   };
 
@@ -587,6 +560,24 @@ function CellCardComponent({
     action();
   };
 
+  /** Arrow/Home/End navigation inside a role="menu" container. */
+  const navigateMenu = (event: ReactKeyboardEvent<HTMLElement>) => {
+    const items = Array.from(
+      event.currentTarget.querySelectorAll<HTMLElement>('[role^="menuitem"]:not([disabled])'),
+    );
+    if (items.length === 0) return;
+    const current = items.indexOf(document.activeElement as HTMLElement);
+    let next: number | null = null;
+    if (event.key === 'ArrowDown') next = current < 0 ? 0 : (current + 1) % items.length;
+    else if (event.key === 'ArrowUp')
+      next = current < 0 ? items.length - 1 : (current - 1 + items.length) % items.length;
+    else if (event.key === 'Home') next = 0;
+    else if (event.key === 'End') next = items.length - 1;
+    if (next === null) return;
+    event.preventDefault();
+    items[next]?.focus();
+  };
+
   return (
     <section
       ref={setCard}
@@ -602,6 +593,8 @@ function CellCardComponent({
       onDragLeave={handleDragLeave}
       onDrop={handleDrop}
     >
+      {/* biome-ignore lint/a11y/noStaticElementInteractions: collapse is also in the cell menu and reordering has keyboard arrows on the grip. */}
+      {/* biome-ignore lint/a11y/useKeyWithClickEvents: the toolbar gestures have keyboard alternatives elsewhere in the cell. */}
       <div
         className="cell-toolbar"
         onClick={handleToolbarClick}
@@ -641,7 +634,12 @@ function CellCardComponent({
               <ChevronDown size={11} className="kind-chevron" />
             </button>
             {kindMenuOpen && (
-              <div className="cell-kind-menu" role="menu" aria-label="Cell type">
+              <div
+                className="cell-kind-menu"
+                role="menu"
+                aria-label="Cell type"
+                onKeyDown={navigateMenu}
+              >
                 {CELL_KINDS.map((kind) => (
                   <button
                     key={kind}
@@ -847,7 +845,12 @@ function CellCardComponent({
               <MoreHorizontal size={14} />
             </button>
             {menuOpen && (
-              <div className="cell-menu" role="menu">
+              <div
+                className="cell-menu"
+                role="menu"
+                aria-label="Cell options"
+                onKeyDown={navigateMenu}
+              >
                 <button
                   type="button"
                   role="menuitem"
@@ -905,7 +908,11 @@ function CellCardComponent({
                   <Plus size={13} /> Insert below
                 </button>
                 <div className="cell-menu-separator" role="separator" />
-                <button type="button" role="menuitem" onClick={menuItem(() => onDuplicate(cell.id))}>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={menuItem(() => onDuplicate(cell.id))}
+                >
                   <CopyPlus size={13} /> Duplicate
                 </button>
                 <button
@@ -928,9 +935,7 @@ function CellCardComponent({
                   <button
                     type="button"
                     role="menuitem"
-                    onClick={menuItem(() =>
-                      onCopyText(cell.output ?? '', 'Output copied'),
-                    )}
+                    onClick={menuItem(() => onCopyText(cell.output ?? '', 'Output copied'))}
                   >
                     <ClipboardCopy size={13} /> Copy output
                   </button>
@@ -1050,46 +1055,7 @@ function CellCardComponent({
                   <Trash2 size={12} />
                 </button>
               </div>
-              {cell.displays?.map((display, displayIndex) =>
-                display.mime === 'image/png' ? (
-                  <img
-                    key={`display-${displayIndex}`}
-                    className="output-image"
-                    alt="Cell output"
-                    src={`data:image/png;base64,${display.data}`}
-                  />
-                ) : display.mime === 'image/svg+xml' ? (
-                  <img
-                    key={`display-${displayIndex}`}
-                    className="output-image"
-                    alt="Cell output"
-                    src={svgDataUrl(display.data)}
-                  />
-                ) : display.mime === SCENE_DISPLAY_MIME ? (
-                  <Suspense
-                    key={`display-${displayIndex}`}
-                    fallback={<div className="output-scene" aria-label="Loading 3D output" />}
-                  >
-                    <Scene3d data={display.data} />
-                  </Suspense>
-                ) : display.mime === 'text/html' ? (
-                  trusted ? (
-                    <HtmlDisplay key={`display-${displayIndex}`} html={display.data} />
-                  ) : (
-                    <div
-                      key={`display-${displayIndex}`}
-                      className="output-html-blocked"
-                      role="note"
-                    >
-                      Saved HTML output is hidden until you trust this notebook.
-                    </div>
-                  )
-                ) : display.mime === 'text/latex' ? (
-                  <div key={`display-${displayIndex}`} className="output-latex">
-                    <LatexPreview source={`\\[${display.data}\\]`} />
-                  </div>
-                ) : null,
-              )}
+              {cell.displays && <CellDisplays displays={cell.displays} trusted={trusted} />}
               {diagnostics.length > 0 ? (
                 <>
                   <div className="diagnostics">
@@ -1168,8 +1134,8 @@ function CellCardComponent({
                 </>
               ) : cell.displays?.length ? null : (
                 <p className="output-empty">
-                  No output yet.{' '}
-                  {cell.kind === 'latex' ? 'Compile' : 'Run'} the cell to see its result here.
+                  No output yet. {cell.kind === 'latex' ? 'Compile' : 'Run'} the cell to see its
+                  result here.
                 </p>
               )}
             </div>

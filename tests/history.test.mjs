@@ -1,12 +1,12 @@
-import test from 'node:test';
 import assert from 'node:assert/strict';
+import test from 'node:test';
+import { createBlankDocument } from '../src/lib/document.ts';
 import {
+  documentSize,
   HISTORY_BYTE_BUDGET,
   HISTORY_LIMIT,
-  documentSize,
   trimHistory,
 } from '../src/lib/history.ts';
-import { createBlankDocument } from '../src/lib/document.ts';
 
 test('trimHistory caps each stack by entry count', () => {
   const doc = createBlankDocument();
@@ -40,4 +40,11 @@ test('documentSize grows with sources and outputs', () => {
   doc.cells[0].source = 'x'.repeat(1000);
   doc.cells[0].output = 'y'.repeat(500);
   assert.ok(documentSize(doc) >= baseline + 1500);
+});
+
+test('documentSize counts rich displays, not just text output', () => {
+  const doc = createBlankDocument();
+  const baseline = documentSize(doc);
+  doc.cells[0].displays = [{ mime: 'image/png', data: 'a'.repeat(10_000) }];
+  assert.ok(documentSize(doc) >= baseline + 10_000);
 });

@@ -30,20 +30,12 @@ function splitImports(source: string): { imports: string[]; body: string } {
  * that already proved successful. Imports must stay at the top of a Lean file,
  * so they are collected and deduped before the combined bodies.
  */
-export function mergeLeanSources(
-  previous: readonly string[],
-  current: string,
-): MergedLeanSource {
+export function mergeLeanSources(previous: readonly string[], current: string): MergedLeanSource {
   const currentParts = splitImports(current);
-  const previousParts = previous
-    .map(splitImports)
-    .filter((part) => part.body.trim().length > 0);
+  const previousParts = previous.map(splitImports).filter((part) => part.body.trim().length > 0);
 
   const imports = [
-    ...new Set([
-      ...previousParts.flatMap((part) => part.imports),
-      ...currentParts.imports,
-    ]),
+    ...new Set([...previousParts.flatMap((part) => part.imports), ...currentParts.imports]),
   ];
 
   const lines: string[] = [...imports];

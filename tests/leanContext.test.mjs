@@ -1,5 +1,5 @@
-import test from 'node:test';
 import assert from 'node:assert/strict';
+import test from 'node:test';
 import { mergeLeanSources, remapLeanOutput } from '../src/lib/leanContext.ts';
 
 test('prior Lean cells are prepended and the offset points at the current cell', () => {

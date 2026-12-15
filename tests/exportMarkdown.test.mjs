@@ -1,6 +1,7 @@
-import test from 'node:test';
 import assert from 'node:assert/strict';
+import test from 'node:test';
 import { cellToMarkdown, documentToMarkdown } from '../src/lib/exportMarkdown.ts';
+
 test('prose cells keep their Markdown source', () => {
   assert.equal(
     cellToMarkdown({ id: '1', kind: 'markdown', source: '## Hi\n\nSome $x$.' }),
@@ -80,10 +81,7 @@ test('export options can drop outputs and add run metadata', () => {
     status: 'ok',
     elapsedMs: 1250,
   };
-  assert.equal(
-    cellToMarkdown(cell, { includeOutputs: false }),
-    '```python\nprint(3)\n```',
-  );
+  assert.equal(cellToMarkdown(cell, { includeOutputs: false }), '```python\nprint(3)\n```');
   assert.equal(
     cellToMarkdown(cell, { includeMeta: true }),
     '> Python · last run ok · 1.25 s\n\n```python\nprint(3)\n```\n\n```output\n3\n```',

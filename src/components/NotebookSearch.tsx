@@ -1,5 +1,5 @@
-import { useEffect, useRef } from 'react';
 import { ChevronDown, ChevronUp, Search, X } from 'lucide-react';
+import { useEffect, useRef } from 'react';
 import type { SearchMatch } from '../lib/search';
 
 interface NotebookSearchProps {
@@ -39,6 +39,7 @@ export function NotebookSearch({
     .slice(windowStart, windowStart + MAX_RESULTS)
     .map((match, offset) => ({ match, index: windowStart + offset }));
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: focusToken exists to re-focus the input when the user reopens the search.
   useEffect(() => {
     inputRef.current?.focus();
     inputRef.current?.select();
@@ -71,9 +72,7 @@ export function NotebookSearch({
           }}
           placeholder="Find in sources and outputs…"
           aria-label="Find in notebook"
-          aria-activedescendant={
-            matches[activeIndex] ? `search-result-${activeIndex}` : undefined
-          }
+          aria-activedescendant={matches[activeIndex] ? `search-result-${activeIndex}` : undefined}
           spellCheck={false}
         />
         <button
@@ -84,7 +83,9 @@ export function NotebookSearch({
           title="Next match (↵ or ⌘G)"
           aria-label="Next match"
         >
-          {query.trim() ? `${matches.length === 0 ? 0 : activeIndex + 1} / ${matches.length}` : '0 / 0'}
+          {query.trim()
+            ? `${matches.length === 0 ? 0 : activeIndex + 1} / ${matches.length}`
+            : '0 / 0'}
         </button>
         <button
           type="button"
@@ -104,14 +105,21 @@ export function NotebookSearch({
         >
           <ChevronDown size={14} />
         </button>
-        <button type="button" onClick={onClose} title="Close search (Esc)" aria-label="Close search">
+        <button
+          type="button"
+          onClick={onClose}
+          title="Close search (Esc)"
+          aria-label="Close search"
+        >
           <X size={14} />
         </button>
       </div>
 
       {query.trim() && (
         <div className="search-results" ref={listRef} role="listbox" aria-label="Search results">
-          {matches.length === 0 && <p className="search-empty">No matches in sources or outputs.</p>}
+          {matches.length === 0 && (
+            <p className="search-empty">No matches in sources or outputs.</p>
+          )}
           {visibleMatches.map(({ match, index }) => {
             const before = match.preview.slice(0, match.previewIndex);
             const hit = match.preview.slice(match.previewIndex, match.previewIndex + needleLength);
@@ -142,8 +150,8 @@ export function NotebookSearch({
           })}
           {matches.length > MAX_RESULTS && (
             <p className="search-more">
-              Showing {windowStart + 1}–
-              {Math.min(windowStart + MAX_RESULTS, matches.length)} of {matches.length}
+              Showing {windowStart + 1}–{Math.min(windowStart + MAX_RESULTS, matches.length)} of{' '}
+              {matches.length}
             </p>
           )}
         </div>

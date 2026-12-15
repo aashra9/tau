@@ -42,7 +42,13 @@ export function indentSelection(state: EditorState, outdent = false): EditorEdit
   if (start === end && outdent) {
     const lineStart = lineStartOf(value, start);
     const before = value.slice(lineStart, start);
-    const remove = before.endsWith('\t') ? 1 : before.endsWith('  ') ? 2 : before.endsWith(' ') ? 1 : 0;
+    const remove = before.endsWith('\t')
+      ? 1
+      : before.endsWith('  ')
+        ? 2
+        : before.endsWith(' ')
+          ? 1
+          : 0;
     if (!remove) return null;
     return {
       value: value.slice(0, start - remove) + value.slice(start),
@@ -207,7 +213,11 @@ export function continueMarkdownList(state: EditorState): EditorEdit | null {
   if (list) {
     const [, indent, bullet, number, content] = list;
     if (!content.trim()) {
-      return { value: value.slice(0, lineStart) + value.slice(lineEnd), start: lineStart, end: lineStart };
+      return {
+        value: value.slice(0, lineStart) + value.slice(lineEnd),
+        start: lineStart,
+        end: lineStart,
+      };
     }
     if (caretInLine < list[0].length - content.length) return null;
     const marker = bullet ?? `${Number(number) + 1}.`;
@@ -223,7 +233,11 @@ export function continueMarkdownList(state: EditorState): EditorEdit | null {
   if (quote) {
     const [, indent, content] = quote;
     if (!content.trim()) {
-      return { value: value.slice(0, lineStart) + value.slice(lineEnd), start: lineStart, end: lineStart };
+      return {
+        value: value.slice(0, lineStart) + value.slice(lineEnd),
+        start: lineStart,
+        end: lineStart,
+      };
     }
     const insertion = `\n${indent}> `;
     return {

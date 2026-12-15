@@ -1,9 +1,9 @@
-import { describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen } from '@testing-library/react';
-import { CommandPalette } from '../../src/components/CommandPalette';
-import { SettingsModal } from '../../src/components/SettingsModal';
+import { describe, expect, it, vi } from 'vitest';
 import { CellCard } from '../../src/components/CellCard';
+import { CommandPalette } from '../../src/components/CommandPalette';
 import { parseScene3d } from '../../src/components/Scene3d';
+import { SettingsModal } from '../../src/components/SettingsModal';
 import { DEFAULT_SETTINGS, SCENE_DISPLAY_MIME } from '../../src/lib/document';
 import type { Cell } from '../../src/types';
 
@@ -21,7 +21,7 @@ describe('command palette', () => {
       />,
     );
 
-    const input = screen.getByRole('textbox');
+    const input = screen.getByRole('combobox');
     fireEvent.change(input, { target: { value: 'run all' } });
     fireEvent.keyDown(input, { key: 'Enter' });
 
@@ -37,7 +37,7 @@ describe('command palette', () => {
         onClose={() => {}}
       />,
     );
-    const input = screen.getByRole('textbox');
+    const input = screen.getByRole('combobox');
     fireEvent.change(input, { target: { value: 'export' } });
     fireEvent.keyDown(input, { key: 'Enter' });
     expect(run).toHaveBeenCalled();
@@ -52,7 +52,19 @@ describe('settings', () => {
     render(
       <SettingsModal
         settings={{ ...DEFAULT_SETTINGS }}
-        tools={{ sage: true, python: true, macaulay2: false, polymake: false, oscar: false, z3: false, lean: false, dafny: false, verilog: false, mathlib: false, pdflatex: true }}
+        tools={{
+          sage: true,
+          python: true,
+          macaulay2: false,
+          polymake: false,
+          oscar: false,
+          z3: false,
+          lean: false,
+          dafny: false,
+          verilog: false,
+          mathlib: false,
+          pdflatex: true,
+        }}
         initialTab="sage"
         onChange={onChange}
         onReset={vi.fn()}

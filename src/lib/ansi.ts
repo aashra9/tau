@@ -23,6 +23,7 @@ const COLORS: Record<number, string> = {
   97: '#e9e8e4',
 };
 
+// biome-ignore lint/suspicious/noControlCharactersInRegex: ESC is the ANSI escape prefix this parser matches.
 const ANSI_PATTERN = /\x1b\[([0-9;]*)m/g;
 
 /** Split terminal output into styled spans for the common SGR color codes. */

@@ -1,8 +1,8 @@
-import test from 'node:test';
 import assert from 'node:assert/strict';
+import test from 'node:test';
 import {
-  MAX_RECENT_DOCUMENTS,
   addRecentDocument,
+  MAX_RECENT_DOCUMENTS,
   parseRecentDocuments,
   removeRecentDocument,
 } from '../src/lib/recentDocs.ts';

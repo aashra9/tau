@@ -27,9 +27,7 @@ export function parseRecentDocuments(raw: unknown): RecentDocument[] {
     entries.push({
       path,
       title:
-        typeof record.title === 'string' && record.title.trim()
-          ? record.title
-          : basename(path),
+        typeof record.title === 'string' && record.title.trim() ? record.title : basename(path),
       openedAt:
         typeof record.openedAt === 'number' && Number.isFinite(record.openedAt)
           ? record.openedAt
@@ -44,10 +42,7 @@ export function addRecentDocument(
   list: readonly RecentDocument[],
   entry: RecentDocument,
 ): RecentDocument[] {
-  return [entry, ...list.filter((item) => item.path !== entry.path)].slice(
-    0,
-    MAX_RECENT_DOCUMENTS,
-  );
+  return [entry, ...list.filter((item) => item.path !== entry.path)].slice(0, MAX_RECENT_DOCUMENTS);
 }
 
 export function removeRecentDocument(

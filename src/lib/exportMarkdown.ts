@@ -30,7 +30,12 @@ export function cellToMarkdown(cell: Cell, options: MarkdownExportOptions = {}):
 
   const metaLabel = META_LABEL[cell.kind];
   if (includeMeta && metaLabel) {
-    const status = cell.status === 'ok' ? 'last run ok' : cell.status === 'error' ? 'last run failed' : 'not run';
+    const status =
+      cell.status === 'ok'
+        ? 'last run ok'
+        : cell.status === 'error'
+          ? 'last run failed'
+          : 'not run';
     const elapsed = cell.elapsedMs !== undefined ? ` · ${formatElapsed(cell.elapsedMs)}` : '';
     parts.push(`> ${metaLabel} · ${status}${elapsed}`);
   }

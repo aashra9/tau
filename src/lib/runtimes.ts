@@ -38,7 +38,16 @@ export interface RuntimeDescriptor {
   /** Whether the backend command accepts a `showValues` flag. */
   showValues?: boolean;
   /** `ToolStatus` flag that reports whether this runtime is installed. */
-  tool: 'sage' | 'python' | 'macaulay2' | 'polymake' | 'oscar' | 'z3' | 'lean' | 'dafny' | 'verilog';
+  tool:
+    | 'sage'
+    | 'python'
+    | 'macaulay2'
+    | 'polymake'
+    | 'oscar'
+    | 'z3'
+    | 'lean'
+    | 'dafny'
+    | 'verilog';
   /** Shared-context group for stale markers (Python and Sage share one). */
   staleGroup: string;
   /** Markdown export fence language and metadata label. */
@@ -84,8 +93,7 @@ export const RUNTIMES: readonly RuntimeDescriptor[] = [
     kind: 'python',
     label: 'Python',
     editorLabel: 'Python 3',
-    defaultSource:
-      'from fractions import Fraction\n\nprint(Fraction(1, 2) + Fraction(1, 3))',
+    defaultSource: 'from fractions import Fraction\n\nprint(Fraction(1, 2) + Fraction(1, 3))',
     executableSetting: 'pythonPath',
     executableDefault: 'python3',
     session: 'python',

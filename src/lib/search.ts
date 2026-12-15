@@ -15,7 +15,10 @@ export interface SearchMatch {
 const SEARCH_PREVIEW_LENGTH = 110;
 
 /** A trimmed line of context around a match, windowed when the line is long. */
-export function searchPreview(text: string, index: number): { preview: string; previewIndex: number } {
+export function searchPreview(
+  text: string,
+  index: number,
+): { preview: string; previewIndex: number } {
   const lineStart = text.lastIndexOf('\n', index - 1) + 1;
   const lineBreak = text.indexOf('\n', index);
   const lineEnd = lineBreak === -1 ? text.length : lineBreak;

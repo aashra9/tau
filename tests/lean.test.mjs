@@ -1,5 +1,5 @@
-import test from 'node:test';
 import assert from 'node:assert/strict';
+import test from 'node:test';
 import { diagnosticOffset, parseLeanDiagnostics } from '../src/lib/lean.ts';
 
 test('Lean diagnostics are parsed with severity, location, and wrapped context', () => {

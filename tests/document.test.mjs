@@ -1,17 +1,17 @@
-import test from 'node:test';
 import assert from 'node:assert/strict';
+import test from 'node:test';
 import {
-  EXAMPLE_DOCUMENT,
-  createBlankDocument,
   cloneExampleDocument,
+  createBlankDocument,
   documentFilename,
+  EXAMPLE_DOCUMENT,
   ensureExtension,
   isFreshNotebook,
-  parseDocument,
   MAX_CELL_OUTPUT_CHARS,
   MAX_CELL_SOURCE_CHARS,
   MAX_DOCUMENT_CELLS,
   MAX_DOCUMENT_TITLE_CHARS,
+  parseDocument,
   serializeDocument,
 } from '../src/lib/document.ts';
 
@@ -181,7 +181,10 @@ test('parsing truncates an overlarge title instead of rejecting the file', () =>
 });
 
 test('filenames are slugged and extensions are only added when missing', () => {
-  assert.equal(documentFilename('Untitled mathematical research', 'tau'), 'Untitled-mathematical-research.tau');
+  assert.equal(
+    documentFilename('Untitled mathematical research', 'tau'),
+    'Untitled-mathematical-research.tau',
+  );
   assert.equal(documentFilename('  ', 'md'), 'untitled.md');
   assert.equal(documentFilename('Théorème de Stokes', 'tau'), 'Theoreme-de-Stokes.tau');
   assert.equal(documentFilename('数学ノート', 'tau'), '数学ノート.tau');

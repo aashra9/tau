@@ -1,7 +1,7 @@
 {
   "name": "tau-math-workspace",
   "private": true,
-  "version": "1.2.2",
+  "version": "1.2.3",
   "type": "module",
   "engines": {
     "node": "^22.12.0 || ^24.0.0 || >=26.0.0"
@@ -10,6 +10,8 @@
     "dev": "vite",
     "build": "tsc && vite build",
     "typecheck": "tsc --noEmit",
+    "lint": "biome check src tests scripts vite.config.ts vitest.config.ts",
+    "format": "biome check --write src tests scripts vite.config.ts vitest.config.ts",
     "check": "tsc --noEmit && cargo check --manifest-path src-tauri/Cargo.toml",
     "test:rust": "cargo test --manifest-path src-tauri/Cargo.toml",
     "test:lib": "node --import ./tests/tsResolve.mjs --test tests/*.test.mjs",
@@ -33,6 +35,7 @@
     "three": "^0.160.0"
   },
   "devDependencies": {
+    "@biomejs/biome": "^2.6.11",
     "@tauri-apps/cli": "^2.0.0",
     "@testing-library/dom": "^10.4.2",
     "@testing-library/react": "^16.3.3",

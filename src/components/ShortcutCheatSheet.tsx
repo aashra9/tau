@@ -1,5 +1,5 @@
-import { useCallback, useRef } from 'react';
 import { X } from 'lucide-react';
+import { useCallback, useRef } from 'react';
 import { useModalFocus } from '../lib/modalFocus';
 
 interface ShortcutGroup {
@@ -54,14 +54,20 @@ export function ShortcutCheatSheet({ onClose }: { onClose: () => void }) {
   useModalFocus(dialogRef, close);
 
   return (
-    <div className="modal-backdrop" onClick={close}>
+    // biome-ignore lint/a11y/noStaticElementInteractions: click-outside is a pointer convenience; the dialog is fully keyboard accessible.
+    // biome-ignore lint/a11y/useKeyWithClickEvents: Escape closes the dialog via useModalFocus.
+    <div
+      className="modal-backdrop"
+      onClick={(event) => {
+        if (event.target === event.currentTarget) close();
+      }}
+    >
       <div
         ref={dialogRef}
         className="modal shortcuts-modal"
         role="dialog"
         aria-modal="true"
         aria-labelledby="shortcuts-title"
-        onClick={(event) => event.stopPropagation()}
       >
         <div className="modal-title">
           <div>

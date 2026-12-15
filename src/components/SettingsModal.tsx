@@ -1,9 +1,9 @@
-import { useCallback, useRef, useState, type KeyboardEvent } from 'react';
-import { FolderOpen, RefreshCw, X } from 'lucide-react';
 import { open as openDialog } from '@tauri-apps/plugin-dialog';
-import type { CellLayout, RuntimeSettings, ToolStatus } from '../types';
-import { RUNTIMES, type RuntimeDescriptor } from '../lib/runtimes';
+import { FolderOpen, RefreshCw, X } from 'lucide-react';
+import { type KeyboardEvent, useCallback, useRef, useState } from 'react';
 import { useModalFocus } from '../lib/modalFocus';
+import { RUNTIMES, type RuntimeDescriptor } from '../lib/runtimes';
+import type { CellLayout, RuntimeSettings, ToolStatus } from '../types';
 
 /** One tab per executable cell kind, plus LaTeX and Advanced. */
 export type SettingsTab = RuntimeDescriptor['kind'] | 'latex' | 'advanced';
@@ -99,13 +99,7 @@ function PathField({ label, value, placeholder, directory = false, onChange }: P
   );
 }
 
-function RecheckButton({
-  checking,
-  onRecheck,
-}: {
-  checking: boolean;
-  onRecheck: () => void;
-}) {
+function RecheckButton({ checking, onRecheck }: { checking: boolean; onRecheck: () => void }) {
   return (
     <button type="button" className="ghost recheck" onClick={onRecheck} disabled={checking}>
       <RefreshCw size={13} className={checking ? 'spin' : ''} />
@@ -165,21 +159,24 @@ export function SettingsModal({
     }
     event.preventDefault();
     setTab(TABS[next].id);
-    tabsRef.current
-      ?.querySelectorAll<HTMLButtonElement>('[role="tab"]')
-      .item(next)
-      ?.focus();
+    tabsRef.current?.querySelectorAll<HTMLButtonElement>('[role="tab"]').item(next)?.focus();
   };
 
   return (
-    <div className="modal-backdrop" onClick={close}>
+    // biome-ignore lint/a11y/noStaticElementInteractions: click-outside is a pointer convenience; the dialog is fully keyboard accessible.
+    // biome-ignore lint/a11y/useKeyWithClickEvents: Escape closes the dialog via useModalFocus.
+    <div
+      className="modal-backdrop"
+      onClick={(event) => {
+        if (event.target === event.currentTarget) close();
+      }}
+    >
       <div
         ref={dialogRef}
         className="modal settings-modal"
         role="dialog"
         aria-modal="true"
         aria-labelledby="settings-title"
-        onClick={(event) => event.stopPropagation()}
       >
         <div className="modal-title">
           <div>
@@ -369,15 +366,13 @@ export function SettingsModal({
                 <input
                   type="checkbox"
                   checked={settings.restrictedNetwork}
-                  onChange={(event) =>
-                    onChange({ restrictedNetwork: event.target.checked })
-                  }
+                  onChange={(event) => onChange({ restrictedNetwork: event.target.checked })}
                 />
                 Restricted mode: block network access for code cells
               </label>
               <p className="hint">
-                macOS only. Code cells still run with your file permissions, but cannot make
-                network connections. Some packages may fail to import in this mode.
+                macOS only. Code cells still run with your file permissions, but cannot make network
+                connections. Some packages may fail to import in this mode.
               </p>
 
               <div className="modal-actions inline-actions">

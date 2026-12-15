@@ -11,9 +11,7 @@ const read = (path) => readFileSync(join(root, path), 'utf8');
 
 const packageJson = JSON.parse(read('package.json'));
 const tauriConfig = JSON.parse(read('src-tauri/tauri.conf.json'));
-const cargoVersion = read('src-tauri/Cargo.toml').match(
-  /^version\s*=\s*"([^"]+)"/m,
-)?.[1];
+const cargoVersion = read('src-tauri/Cargo.toml').match(/^version\s*=\s*"([^"]+)"/m)?.[1];
 
 const sources = [
   ['package.json', packageJson.version],

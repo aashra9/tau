@@ -28,7 +28,14 @@ export function ConfirmModal({
   useModalFocus(dialogRef, close);
 
   return (
-    <div className="modal-backdrop" onClick={close}>
+    // biome-ignore lint/a11y/noStaticElementInteractions: click-outside is a pointer convenience; the dialog is fully keyboard accessible.
+    // biome-ignore lint/a11y/useKeyWithClickEvents: Escape cancels the dialog via useModalFocus.
+    <div
+      className="modal-backdrop"
+      onClick={(event) => {
+        if (event.target === event.currentTarget) close();
+      }}
+    >
       <div
         ref={dialogRef}
         className="modal confirm-modal"
@@ -36,7 +43,6 @@ export function ConfirmModal({
         aria-modal="true"
         aria-labelledby="confirm-title"
         aria-describedby="confirm-message"
-        onClick={(event) => event.stopPropagation()}
       >
         <h2 id="confirm-title">{title}</h2>
         <p id="confirm-message">{message}</p>

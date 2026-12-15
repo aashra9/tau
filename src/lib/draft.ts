@@ -1,7 +1,7 @@
-import { parseDocument } from './document';
-import { STORAGE_KEYS } from './storageKeys';
-import type { FileStamp } from './documentIO';
 import type { TauDocument } from '../types';
+import { parseDocument } from './document';
+import type { FileStamp } from './documentIO';
+import { STORAGE_KEYS } from './storageKeys';
 
 export interface Draft {
   doc: TauDocument;

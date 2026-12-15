@@ -1,12 +1,4 @@
 import {
-  useCallback,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-  type ReactNode,
-} from 'react';
-import {
   BookOpen,
   CornerDownLeft,
   Eye,
@@ -17,9 +9,10 @@ import {
   Search,
   Settings2,
 } from 'lucide-react';
+import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useModalFocus } from '../lib/modalFocus';
 import { loadPreference, savePreference } from '../lib/preferences';
 import { STORAGE_KEYS } from '../lib/storageKeys';
-import { useModalFocus } from '../lib/modalFocus';
 
 export interface CommandAction {
   id: string;
@@ -131,11 +124,11 @@ export function CommandPalette({ actions, onClose }: CommandPaletteProps) {
   }, [actions, needle, recentIds]);
 
   const flatActions = useMemo(
-    () =>
-      entries.flatMap((entry) => ('action' in entry ? [entry.action] : [])),
+    () => entries.flatMap((entry) => ('action' in entry ? [entry.action] : [])),
     [entries],
   );
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: the highlight resets whenever the query changes.
   useEffect(() => {
     setActive(0);
   }, [query]);
@@ -144,6 +137,7 @@ export function CommandPalette({ actions, onClose }: CommandPaletteProps) {
     setActive((index) => Math.min(index, Math.max(flatActions.length - 1, 0)));
   }, [flatActions.length]);
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `entries` is a trigger; the list may change while `active` stays put.
   useEffect(() => {
     const node = listRef.current?.querySelector<HTMLElement>(`[data-index="${active}"]`);
     node?.scrollIntoView({ block: 'nearest' });
@@ -160,28 +154,37 @@ export function CommandPalette({ actions, onClose }: CommandPaletteProps) {
 
   const move = (direction: -1 | 1) => {
     if (flatActions.length === 0) return;
-    setActive((index) =>
-      Math.min(Math.max(index + direction, 0), flatActions.length - 1),
-    );
+    setActive((index) => Math.min(Math.max(index + direction, 0), flatActions.length - 1));
   };
 
   let itemIndex = 0;
 
   return (
-    <div className="modal-backdrop" onClick={close}>
+    // biome-ignore lint/a11y/noStaticElementInteractions: click-outside is a pointer convenience; the dialog is fully keyboard accessible.
+    // biome-ignore lint/a11y/useKeyWithClickEvents: Escape closes the dialog via useModalFocus.
+    <div
+      className="modal-backdrop"
+      onClick={(event) => {
+        if (event.target === event.currentTarget) close();
+      }}
+    >
       <div
         ref={dialogRef}
         className="modal command-palette"
         role="dialog"
         aria-modal="true"
         aria-label="Command palette"
-        onClick={(event) => event.stopPropagation()}
       >
         <div className="command-input">
           <Search size={15} />
           <input
             value={query}
             onChange={(event) => setQuery(event.target.value)}
+            role="combobox"
+            aria-controls="command-list"
+            aria-expanded="true"
+            aria-autocomplete="list"
+            aria-activedescendant={flatActions.length > 0 ? `command-option-${active}` : undefined}
             onKeyDown={(event) => {
               if (event.key === 'ArrowDown') {
                 event.preventDefault();
@@ -201,12 +204,18 @@ export function CommandPalette({ actions, onClose }: CommandPaletteProps) {
           <kbd>esc</kbd>
         </div>
 
-        <div className="command-list" ref={listRef} role="listbox" aria-label="Commands">
+        <div
+          className="command-list"
+          id="command-list"
+          ref={listRef}
+          role="listbox"
+          aria-label="Commands"
+        >
           {flatActions.length === 0 && <p className="command-empty">No matching commands.</p>}
-          {entries.map((entry, entryIndex) => {
+          {entries.map((entry) => {
             if ('header' in entry) {
               return (
-                <div className="command-section" key={`header-${entry.header}-${entryIndex}`}>
+                <div className="command-section" key={`header-${entry.header}`}>
                   {entry.header}
                 </div>
               );
@@ -217,6 +226,7 @@ export function CommandPalette({ actions, onClose }: CommandPaletteProps) {
             return (
               <button
                 key={action.id}
+                id={`command-option-${index}`}
                 type="button"
                 role="option"
                 aria-selected={index === active}

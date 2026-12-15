@@ -1,10 +1,9 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { open as openDialog, save as saveDialog } from '@tauri-apps/plugin-dialog';
-import { check as checkForUpdate } from '@tauri-apps/plugin-updater';
 import { relaunch } from '@tauri-apps/plugin-process';
+import { check as checkForUpdate } from '@tauri-apps/plugin-updater';
 import {
   BookOpen,
   ClipboardCopy,
@@ -34,23 +33,29 @@ import {
   Undo2,
   X,
 } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { CellCard } from './components/CellCard';
 import { CellIcon } from './components/CellIcon';
-import { CommandPalette, type CommandAction } from './components/CommandPalette';
+import { type CommandAction, CommandPalette } from './components/CommandPalette';
 import { ConfirmModal, type ConfirmOptions } from './components/ConfirmModal';
+import { ErrorBoundary } from './components/ErrorBoundary';
 import { NotebookSearch } from './components/NotebookSearch';
-import { SettingsModal, DEFAULT_SETTINGS_TAB, type SettingsTab } from './components/SettingsModal';
+import { DEFAULT_SETTINGS_TAB, SettingsModal, type SettingsTab } from './components/SettingsModal';
 import { ShortcutCheatSheet } from './components/ShortcutCheatSheet';
-import { ToastStack, type Toast } from './components/ToastStack';
-import { loadPreference, savePreference } from './lib/preferences';
-import { useTheme } from './hooks/useTheme';
+import { StarterPanel } from './components/StarterPanel';
+import { StatusBar } from './components/StatusBar';
+import { type Toast, ToastStack } from './components/ToastStack';
 import { useAutoSave } from './hooks/useAutoSave';
+import { useNotebookHistory } from './hooks/useNotebookHistory';
+import { type RunOutputEvent, useStreamOutput } from './hooks/useStreamOutput';
+import { useTheme } from './hooks/useTheme';
 import {
+  baseName,
   CELL_LABELS,
-  DEFAULT_SETTINGS,
   cloneExampleDocument,
   createBlankDocument,
   createCell,
+  DEFAULT_SETTINGS,
   documentFilename,
   ensureExtension,
   isFreshNotebook,
@@ -60,8 +65,6 @@ import {
   serializeDocument,
   uid,
 } from './lib/document';
-import { buildSearchMatches, type SearchMatch } from './lib/search';
-import { RUNTIMES, runtimeFor } from './lib/runtimes';
 import {
   isDiskConflict,
   knownDocumentStamp,
@@ -69,16 +72,17 @@ import {
   restoreDocumentStamp,
   writeDocumentText,
 } from './lib/documentIO';
-import { trimHistory } from './lib/history';
-import { STORAGE_KEYS } from './lib/storageKeys';
+import { clearDraft, type Draft, loadDraft, saveDraft } from './lib/draft';
+import { documentToMarkdown, type MarkdownExportOptions } from './lib/exportMarkdown';
+import { wrapLatexDocument } from './lib/latex';
 import { mergeLeanSources, remapLeanOutput } from './lib/leanContext';
-import { mergeScriptSources, remapScriptOutput } from './lib/scriptContext';
+import { loadPreference, savePreference } from './lib/preferences';
 import {
   addRecentDocument,
   loadRecentDocuments,
+  type RecentDocument,
   removeRecentDocument,
   saveRecentDocuments,
-  type RecentDocument,
 } from './lib/recentDocs';
 import {
   cellRunMark,
@@ -87,10 +91,11 @@ import {
   runMarkLabel,
   staleCellIds,
 } from './lib/runState';
-import { wrapLatexDocument } from './lib/latex';
-import { documentToMarkdown, type MarkdownExportOptions } from './lib/exportMarkdown';
+import { RUNTIMES, runtimeFor } from './lib/runtimes';
+import { mergeScriptSources, remapScriptOutput } from './lib/scriptContext';
+import { buildSearchMatches, type SearchMatch } from './lib/search';
+import { STORAGE_KEYS } from './lib/storageKeys';
 import { STARTER_TEMPLATES, type StarterTemplate } from './lib/templates';
-import { clearDraft, loadDraft, saveDraft, type Draft } from './lib/draft';
 import { APP_VERSION } from './lib/version';
 import type {
   Cell,
@@ -135,10 +140,6 @@ function selectResultOutput(result: RunResult): string {
   return result.success ? 'Completed successfully.' : 'No output.';
 }
 
-function baseName(path: string): string {
-  return path.split(/[\\/]/).pop() || path;
-}
-
 export default function App() {
   const [doc, setDoc] = useState<TauDocument>(createBlankDocument);
   const [busyCells, setBusyCells] = useState<ReadonlySet<string>>(() => new Set());
@@ -176,7 +177,6 @@ export default function App() {
   const [recentDocs, setRecentDocs] = useState<RecentDocument[]>(loadRecentDocuments);
   const [runSources, setRunSources] = useState<Record<string, string>>({});
   const runSourcesRef = useRef<Record<string, string>>({});
-  const [historyStats, setHistoryStats] = useState({ past: 0, future: 0 });
   const [runningAll, setRunningAll] = useState(false);
   const [commandOpen, setCommandOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
@@ -226,10 +226,21 @@ export default function App() {
   const busyRef = useRef<Set<string>>(new Set());
   const docBusyRef = useRef(false);
   const docRef = useRef(doc);
-  const historyRef = useRef<{ past: TauDocument[]; future: TauDocument[] }>({
-    past: [],
-    future: [],
-  });
+  const notifyHistory = useCallback((message: string) => {
+    setNotice({ message, tone: 'info' });
+  }, []);
+  const { historyStats, commitDoc, undo, redo, resetHistory } = useNotebookHistory(
+    docRef,
+    setDoc,
+    setDirty,
+    notifyHistory,
+  );
+  const {
+    handlers: streamHandlersRef,
+    queue: queueStreamOutput,
+    discard: discardStreamOutput,
+    reset: resetStreamBuffers,
+  } = useStreamOutput(docRef, setDoc);
   const focusedCellRef = useRef<string | null>(null);
   const runIdsRef = useRef(new Map<string, string>());
   const docRunIdRef = useRef<string | null>(null);
@@ -240,8 +251,6 @@ export default function App() {
   const draftWarnedRef = useRef(false);
   const dirtyRef = useRef(dirty);
   const savedFlashTimer = useRef<number | null>(null);
-  const streamBuffersRef = useRef(new Map<string, string[]>());
-  const streamFlushRef = useRef<number | null>(null);
   const kernelResetRef = useRef<Promise<unknown>>(Promise.resolve());
 
   useEffect(() => {
@@ -263,67 +272,27 @@ export default function App() {
     });
   }, []);
 
-  /**
-   * Batch streamed output into short animation frames instead of updating the
-   * document once per line. Chunks are collected as arrays so a large chunk
-   * never causes a string copy per event.
-   */
-  const flushStreamOutput = useCallback(() => {
-    streamFlushRef.current = null;
-    const buffers = streamBuffersRef.current;
-    if (buffers.size === 0) return;
-    streamBuffersRef.current = new Map();
-    setDoc((previous) => {
-      let changed = false;
-      const cells = previous.cells.map((cell) => {
-        const chunks = buffers.get(cell.id);
-        if (!chunks || chunks.length === 0) return cell;
-        changed = true;
-        const current = cell.output === 'Running locally…' ? '' : (cell.output ?? '');
-        return { ...cell, output: `${current}${chunks.join('')}`.slice(-2_000_000) };
+  // One listener for every run: registering a listener per run meant each
+  // event was delivered once per concurrently running cell.
+  useEffect(() => {
+    if (!IN_TAURI) return;
+    let disposed = false;
+    let unlisten: (() => void) | undefined;
+    void listen<RunOutputEvent>('tau-run-output', (event) => {
+      streamHandlersRef.current.get(event.payload.runId)?.(event.payload);
+    })
+      .then((off) => {
+        if (disposed) off();
+        else unlisten = off;
+      })
+      .catch(() => {
+        // Streaming is best-effort; the final output still arrives.
       });
-      if (!changed) return previous;
-      const next = { ...previous, cells };
-      docRef.current = next;
-      return next;
-    });
-  }, []);
-
-  const queueStreamOutput = useCallback(
-    (id: string, chunk: string) => {
-      if (!chunk) return;
-      const buffers = streamBuffersRef.current;
-      const existing = buffers.get(id);
-      if (existing) existing.push(chunk);
-      else buffers.set(id, [chunk]);
-      if (streamFlushRef.current === null) {
-        streamFlushRef.current = window.setTimeout(flushStreamOutput, 60);
-      }
-    },
-    [flushStreamOutput],
-  );
-
-  /** Drop buffered output for a cell; the final result is authoritative. */
-  const discardStreamOutput = useCallback((id: string) => {
-    streamBuffersRef.current.delete(id);
-  }, []);
-
-  const resetStreamBuffers = useCallback(() => {
-    streamBuffersRef.current.clear();
-    if (streamFlushRef.current !== null) {
-      window.clearTimeout(streamFlushRef.current);
-      streamFlushRef.current = null;
-    }
-  }, []);
-
-  useEffect(() => resetStreamBuffers, [resetStreamBuffers]);
-
-  const syncHistory = useCallback(() => {
-    setHistoryStats({
-      past: historyRef.current.past.length,
-      future: historyRef.current.future.length,
-    });
-  }, []);
+    return () => {
+      disposed = true;
+      unlisten?.();
+    };
+  }, [streamHandlersRef]);
 
   const pushToast = useCallback((toast: Omit<Toast, 'id'>) => {
     setToasts((previous) => [...previous, { ...toast, id: uid() }]);
@@ -406,47 +375,6 @@ export default function App() {
     setActiveCellId(id);
   }, []);
 
-  /** Apply a structural document change and record it for undo/redo. */
-  const commitDoc = useCallback(
-    (updater: (previous: TauDocument) => TauDocument) => {
-      const previous = docRef.current;
-      const next = updater(previous);
-      if (next === previous) return;
-      historyRef.current.past.push(previous);
-      historyRef.current.future = [];
-      trimHistory(historyRef.current);
-      docRef.current = next;
-      setDoc(next);
-      setDirty(true);
-      syncHistory();
-    },
-    [syncHistory],
-  );
-
-  const undo = useCallback(() => {
-    const entry = historyRef.current.past.pop();
-    if (!entry) return;
-    historyRef.current.future.push(docRef.current);
-    trimHistory(historyRef.current);
-    docRef.current = entry;
-    setDoc(entry);
-    setDirty(true);
-    syncHistory();
-    setNotice({ message: 'Undid last change', tone: 'info' });
-  }, [syncHistory]);
-
-  const redo = useCallback(() => {
-    const entry = historyRef.current.future.pop();
-    if (!entry) return;
-    historyRef.current.past.push(docRef.current);
-    trimHistory(historyRef.current);
-    docRef.current = entry;
-    setDoc(entry);
-    setDirty(true);
-    syncHistory();
-    setNotice({ message: 'Redid change', tone: 'info' });
-  }, [syncHistory]);
-
   const syncBusy = useCallback(() => {
     setBusyCells(new Set(busyRef.current));
   }, []);
@@ -468,7 +396,10 @@ export default function App() {
   );
 
   const updateTitle = useCallback((title: string) => {
-    setDoc((previous) => ({ ...previous, title }));
+    // Keep the synchronous ref in step with state: actions read docRef.
+    const next = { ...docRef.current, title };
+    docRef.current = next;
+    setDoc(next);
     setDirty(true);
   }, []);
 
@@ -723,11 +654,15 @@ export default function App() {
       setNotice({ message: 'Running cell locally…', tone: 'info' });
 
       let streaming = true;
-      let unlistenStream: (() => void) | undefined;
       try {
         // Do not send a run until any in-progress kernel reset has finished.
         await kernelResetRef.current;
         if (sessionRef.current !== session) return;
+
+        streamHandlersRef.current.set(runId, (payload) => {
+          if (!streaming || sessionRef.current !== session) return;
+          queueStreamOutput(id, payload.text);
+        });
 
         let result: RunResult;
         let contextInfo: {
@@ -736,20 +671,6 @@ export default function App() {
           included: number;
           truncated: boolean;
         } | null = null;
-        if (IN_TAURI) {
-          try {
-            unlistenStream = await listen<{ runId: string; stream: string; text: string }>(
-              'tau-run-output',
-              (event) => {
-                if (!streaming || sessionRef.current !== session) return;
-                if (event.payload.runId !== runId) return;
-                queueStreamOutput(id, event.payload.text);
-              },
-            );
-          } catch {
-            // Streaming is best-effort; the final output still arrives.
-          }
-        }
         if (sessionRef.current !== session) return;
         const runtime = runtimeFor(cell.kind);
         if (!runtime) throw new Error(`Unknown runtime: ${cell.kind}`);
@@ -854,6 +775,10 @@ export default function App() {
           status: result.cancelled ? undefined : result.success ? 'ok' : 'error',
           elapsedMs,
         });
+        // Output and displays are persisted with the notebook, so a run is a
+        // document edit: without this, results could be lost on close without
+        // a warning, and autosave would never write them.
+        setDirty(true);
         if (!result.cancelled) {
           markRunSource(id, cell.source);
         }
@@ -881,12 +806,13 @@ export default function App() {
             status: 'error',
             elapsedMs: Math.round(performance.now() - startedAt),
           });
+          setDirty(true);
           markRunSource(id, cell.source);
           setNotice({ message: 'Execution failed — check runtime settings', tone: 'error' });
         }
       } finally {
         streaming = false;
-        unlistenStream?.();
+        streamHandlersRef.current.delete(runId);
         if (sessionRef.current === session) {
           discardStreamOutput(id);
           runIdsRef.current.delete(id);
@@ -902,6 +828,7 @@ export default function App() {
       patchCell,
       queueStreamOutput,
       settings,
+      streamHandlersRef,
     ],
   );
 
@@ -1053,6 +980,7 @@ export default function App() {
           output: selectResultOutput(result),
           status: result.success ? 'ok' : 'error',
         });
+        setDirty(true);
         setPdfPath(result.success && result.pdf_path ? result.pdf_path : '');
         setNotice({
           message: result.cancelled
@@ -1065,6 +993,7 @@ export default function App() {
       } catch (error) {
         if (sessionRef.current === session) {
           patchCell(id, { output: String(error), status: 'error' });
+          setDirty(true);
           setNotice({ message: 'LaTeX compilation failed', tone: 'error' });
         }
       } finally {
@@ -1124,6 +1053,7 @@ export default function App() {
         output: selectResultOutput(result),
         status: result.cancelled ? undefined : result.success ? 'ok' : 'error',
       });
+      setDirty(true);
       setPdfPath(result.success && result.pdf_path ? result.pdf_path : '');
       setNotice({
         message: result.cancelled
@@ -1136,6 +1066,7 @@ export default function App() {
     } catch (error) {
       if (sessionRef.current === session) {
         patchCell(targetId, { output: String(error), status: 'error' });
+        setDirty(true);
         setNotice({ message: 'LaTeX compilation failed', tone: 'error' });
       }
     } finally {
@@ -1145,13 +1076,7 @@ export default function App() {
         setDocBusy(false);
       }
     }
-  }, [
-    doc.cells,
-    patchCell,
-    settings.latexPath,
-    settings.restrictedNetwork,
-    settings.timeoutSecs,
-  ]);
+  }, [doc.cells, patchCell, settings.latexPath, settings.restrictedNetwork, settings.timeoutSecs]);
 
   const exportTex = useCallback(async () => {
     const body = doc.cells
@@ -1182,32 +1107,33 @@ export default function App() {
     }
   }, [doc.cells, doc.title]);
 
-  const exportMarkdown = useCallback(async (options: MarkdownExportOptions = {}) => {
-    const contents = documentToMarkdown(doc, options);
-    const filename = documentFilename(doc.title, 'md');
+  const exportMarkdown = useCallback(
+    async (options: MarkdownExportOptions = {}) => {
+      const contents = documentToMarkdown(doc, options);
+      const filename = documentFilename(doc.title, 'md');
 
-    if (!IN_TAURI) {
-      downloadFile(filename, contents, 'text/markdown');
-      setNotice({ message: 'Exported Markdown', tone: 'success' });
-      return;
-    }
+      if (!IN_TAURI) {
+        downloadFile(filename, contents, 'text/markdown');
+        setNotice({ message: 'Exported Markdown', tone: 'success' });
+        return;
+      }
 
-    try {
-      const path = await saveDialog({
-        title: options.includeMeta
-          ? 'Export run log as Markdown'
-          : 'Export notebook as Markdown',
-        defaultPath: filename,
-        filters: [{ name: 'Markdown', extensions: ['md'] }],
-      });
-      if (!path) return;
-      const target = ensureExtension(path, 'md');
-      await invoke('write_document', { path: target, contents });
-      setNotice({ message: `Exported to ${target}`, tone: 'success' });
-    } catch (error) {
-      setNotice({ message: `Could not export Markdown: ${error}`, tone: 'error' });
-    }
-  }, [doc]);
+      try {
+        const path = await saveDialog({
+          title: options.includeMeta ? 'Export run log as Markdown' : 'Export notebook as Markdown',
+          defaultPath: filename,
+          filters: [{ name: 'Markdown', extensions: ['md'] }],
+        });
+        if (!path) return;
+        const target = ensureExtension(path, 'md');
+        await invoke('write_document', { path: target, contents });
+        setNotice({ message: `Exported to ${target}`, tone: 'success' });
+      } catch (error) {
+        setNotice({ message: `Could not export Markdown: ${error}`, tone: 'error' });
+      }
+    },
+    [doc],
+  );
 
   const printNotebook = useCallback(() => {
     setNotice({ message: 'Opening the print dialog…', tone: 'info' });
@@ -1303,14 +1229,13 @@ export default function App() {
     }
     setDirty(true);
     wasDirtyRef.current = true;
-    historyRef.current = { past: [], future: [] };
-    syncHistory();
+    resetHistory();
     setPendingDraft(null);
     setTrust(
       !pendingDraft.filePath || !pendingDraft.doc.cells.some((cell) => isRunnableCell(cell)),
     );
     setNotice({ message: 'Unsaved draft restored', tone: 'success' });
-  }, [pendingDraft, setTrust, syncHistory]);
+  }, [pendingDraft, resetHistory, setTrust]);
 
   const discardDraft = useCallback(() => {
     void clearDraft();
@@ -1343,8 +1268,7 @@ export default function App() {
     setCollapsedCells([]);
     void clearDraft();
     setPendingDraft(null);
-    historyRef.current = { past: [], future: [] };
-    syncHistory();
+    resetHistory();
     setActiveCellId(null);
     focusedCellRef.current = null;
     setDraggingId(null);
@@ -1353,7 +1277,7 @@ export default function App() {
     setSearchIndex(0);
     setOutlineFilter('');
     setSavedFlash(false);
-  }, [resetStreamBuffers, syncHistory]);
+  }, [resetHistory, resetStreamBuffers]);
 
   const newDocument = useCallback(async () => {
     if (
@@ -1367,7 +1291,9 @@ export default function App() {
     ) {
       return;
     }
-    setDoc(createBlankDocument());
+    const fresh = createBlankDocument();
+    docRef.current = fresh;
+    setDoc(fresh);
     setDirty(false);
     setFilePath('');
     setTrust(true);
@@ -1387,7 +1313,9 @@ export default function App() {
     ) {
       return;
     }
-    setDoc(cloneExampleDocument());
+    const example = cloneExampleDocument();
+    docRef.current = example;
+    setDoc(example);
     setDirty(false);
     setFilePath('');
     setTrust(true);
@@ -1395,52 +1323,58 @@ export default function App() {
     setNotice({ message: 'Example notebook loaded', tone: 'info' });
   }, [askConfirm, dirty, resetTransientState, setTrust]);
 
-  const loadDocument = useCallback((text: string, sourcePath = '') => {
-    try {
-      const parsed = parseDocument(text);
-      parsed.cells = parsed.cells.map((cell) =>
-        cell.output ? { ...cell, fromPreviousSession: true } : cell,
-      );
-      setDoc(parsed);
-      setDirty(false);
-      setFilePath(sourcePath);
-      setTrust(!sourcePath || !parsed.cells.some((cell) => isRunnableCell(cell)));
-      rememberRecent(sourcePath, parsed.title);
-      resetTransientState();
-      const missing: string[] = [];
-      if (parsed.cells.some((cell) => cell.kind === 'sage') && !tools.sage) missing.push('SageMath');
-      if (parsed.cells.some((cell) => cell.kind === 'python') && !tools.python) missing.push('Python');
-      if (parsed.cells.some((cell) => cell.kind === 'macaulay2') && !tools.macaulay2)
-        missing.push('Macaulay2');
-      if (parsed.cells.some((cell) => cell.kind === 'polymake') && !tools.polymake)
-        missing.push('Polymake');
-      if (parsed.cells.some((cell) => cell.kind === 'oscar') && !tools.oscar)
-        missing.push('Oscar');
-      if (parsed.cells.some((cell) => cell.kind === 'z3') && !tools.z3) missing.push('Z3');
-      if (parsed.cells.some((cell) => cell.kind === 'lean') && !tools.lean) missing.push('Lean');
-      if (parsed.cells.some((cell) => cell.kind === 'dafny') && !tools.dafny)
-        missing.push('Dafny');
-      if (parsed.cells.some((cell) => cell.kind === 'verilog') && !tools.verilog)
-        missing.push('Verilog');
-      if (parsed.cells.some((cell) => cell.kind === 'latex') && !tools.pdflatex)
-        missing.push('LaTeX');
-      setNotice(
-        missing.length > 0
-          ? {
-              message: `Notebook opened, but ${missing.join(', ')} ${
-                missing.length === 1 ? 'is' : 'are'
-              } not detected — set paths in Settings`,
-              tone: 'info',
-            }
-          : { message: 'Notebook opened', tone: 'success' },
-      );
-    } catch (error) {
-      setNotice({
-        message: `Could not open file: ${(error as Error).message}`,
-        tone: 'error',
-      });
-    }
-  }, [rememberRecent, resetTransientState, setTrust, tools]);
+  const loadDocument = useCallback(
+    (text: string, sourcePath = '') => {
+      try {
+        const parsed = parseDocument(text);
+        parsed.cells = parsed.cells.map((cell) =>
+          cell.output ? { ...cell, fromPreviousSession: true } : cell,
+        );
+        docRef.current = parsed;
+        setDoc(parsed);
+        setDirty(false);
+        setFilePath(sourcePath);
+        setTrust(!sourcePath || !parsed.cells.some((cell) => isRunnableCell(cell)));
+        rememberRecent(sourcePath, parsed.title);
+        resetTransientState();
+        const missing: string[] = [];
+        if (parsed.cells.some((cell) => cell.kind === 'sage') && !tools.sage)
+          missing.push('SageMath');
+        if (parsed.cells.some((cell) => cell.kind === 'python') && !tools.python)
+          missing.push('Python');
+        if (parsed.cells.some((cell) => cell.kind === 'macaulay2') && !tools.macaulay2)
+          missing.push('Macaulay2');
+        if (parsed.cells.some((cell) => cell.kind === 'polymake') && !tools.polymake)
+          missing.push('Polymake');
+        if (parsed.cells.some((cell) => cell.kind === 'oscar') && !tools.oscar)
+          missing.push('Oscar');
+        if (parsed.cells.some((cell) => cell.kind === 'z3') && !tools.z3) missing.push('Z3');
+        if (parsed.cells.some((cell) => cell.kind === 'lean') && !tools.lean) missing.push('Lean');
+        if (parsed.cells.some((cell) => cell.kind === 'dafny') && !tools.dafny)
+          missing.push('Dafny');
+        if (parsed.cells.some((cell) => cell.kind === 'verilog') && !tools.verilog)
+          missing.push('Verilog');
+        if (parsed.cells.some((cell) => cell.kind === 'latex') && !tools.pdflatex)
+          missing.push('LaTeX');
+        setNotice(
+          missing.length > 0
+            ? {
+                message: `Notebook opened, but ${missing.join(', ')} ${
+                  missing.length === 1 ? 'is' : 'are'
+                } not detected — set paths in Settings`,
+                tone: 'info',
+              }
+            : { message: 'Notebook opened', tone: 'success' },
+        );
+      } catch (error) {
+        setNotice({
+          message: `Could not open file: ${(error as Error).message}`,
+          tone: 'error',
+        });
+      }
+    },
+    [rememberRecent, resetTransientState, setTrust, tools],
+  );
 
   const openRecent = useCallback(
     async (entry: RecentDocument) => {
@@ -1540,8 +1474,7 @@ export default function App() {
       if (defaultCellLayout !== 'auto') cell.layout = defaultCellLayout;
       commitDoc((previous) => {
         const cells = [...previous.cells];
-        const position =
-          index === null ? cells.length : Math.min(Math.max(index, 0), cells.length);
+        const position = index === null ? cells.length : Math.min(Math.max(index, 0), cells.length);
         cells.splice(position, 0, cell);
         return { ...previous, cells };
       });
@@ -1719,9 +1652,7 @@ export default function App() {
     (id: string, layout: CellLayout) => {
       commitDoc((previous) => ({
         ...previous,
-        cells: previous.cells.map((cell) =>
-          cell.id === id ? { ...cell, layout } : cell,
-        ),
+        cells: previous.cells.map((cell) => (cell.id === id ? { ...cell, layout } : cell)),
       }));
     },
     [commitDoc],
@@ -1752,6 +1683,17 @@ export default function App() {
       // Runs await this promise, so none can spawn a kernel mid-restart.
       kernelResetRef.current = reset.catch(() => {});
       await reset;
+      // Every backend session is gone, so per-cell run records are stale:
+      // without this the UI would keep claiming cells are "ok" or unchanged.
+      runSourcesRef.current = {};
+      setRunSources({});
+      // Status is transient, so this does not mark the notebook dirty.
+      setDoc((current) => ({
+        ...current,
+        cells: current.cells.map((cell) =>
+          isRunnableCell(cell) ? { ...cell, status: undefined } : cell,
+        ),
+      }));
       setNotice({ message: 'Code session restarted', tone: 'info' });
     } catch (error) {
       setNotice({ message: `Could not restart the code session: ${error}`, tone: 'error' });
@@ -1837,6 +1779,7 @@ export default function App() {
     [doc, searchOpen, searchQuery],
   );
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a new query resets the highlighted match.
   useEffect(() => {
     setSearchIndex(0);
   }, [searchQuery]);
@@ -1921,6 +1864,10 @@ export default function App() {
         }
       }
 
+      // A confirmation dialog is modal: shortcuts must not mutate the
+      // document behind a safety prompt the user is still answering.
+      if (confirmState) return;
+
       const target = event.target as HTMLElement | null;
       const typing =
         target instanceof HTMLTextAreaElement ||
@@ -1994,7 +1941,10 @@ export default function App() {
           event.preventDefault();
           moveCellBy(id, event.key === 'ArrowUp' ? -1 : 1);
         }
-      } else if (event.altKey && (event.key.toLowerCase() === 'j' || event.key.toLowerCase() === 'k')) {
+      } else if (
+        event.altKey &&
+        (event.key.toLowerCase() === 'j' || event.key.toLowerCase() === 'k')
+      ) {
         event.preventDefault();
         focusSibling(event.key.toLowerCase() === 'j' ? 1 : -1);
       }
@@ -2005,6 +1955,7 @@ export default function App() {
     activeCellId,
     commandOpen,
     compileCell,
+    confirmState,
     duplicateCell,
     focusSibling,
     moveCellBy,
@@ -2052,12 +2003,8 @@ export default function App() {
         }),
     [doc.cells, outlineFilter],
   );
-  const noticeTone = notice.tone;
   const freshNotebook = isFreshNotebook(doc);
-  const changedIds = useMemo(
-    () => changedCellIds(doc.cells, runSources),
-    [doc.cells, runSources],
-  );
+  const changedIds = useMemo(() => changedCellIds(doc.cells, runSources), [doc.cells, runSources]);
   const staleIds = useMemo(
     () => new Set(staleCellIds(doc.cells, runSources)),
     [doc.cells, runSources],
@@ -2066,8 +2013,29 @@ export default function App() {
     () => doc.cells.some((cell) => SESSION_RUNTIMES[cell.kind] !== undefined),
     [doc.cells],
   );
+  // Prefix/suffix runnable flags, computed once per document instead of
+  // scanning the rest of the list for every cell (quadratic on big notebooks).
+  const [runnableAbove, runnableFromHere] = useMemo(() => {
+    const above = new Array<boolean>(doc.cells.length);
+    const fromHere = new Array<boolean>(doc.cells.length);
+    let seen = false;
+    for (let index = 0; index < doc.cells.length; index += 1) {
+      above[index] = seen;
+      seen = seen || isRunnableCell(doc.cells[index]);
+    }
+    seen = false;
+    for (let index = doc.cells.length - 1; index >= 0; index -= 1) {
+      seen = seen || isRunnableCell(doc.cells[index]);
+      fromHere[index] = seen;
+    }
+    return [above, fromHere];
+  }, [doc.cells]);
   const failedCell = useMemo(
     () => doc.cells.find((cell) => cell.status === 'error' && !busyCells.has(cell.id)),
+    [doc.cells, busyCells],
+  );
+  const firstBusyCellId = useMemo(
+    () => doc.cells.find((cell) => busyCells.has(cell.id))?.id,
     [doc.cells, busyCells],
   );
 
@@ -2075,322 +2043,324 @@ export default function App() {
   // only worth doing while the palette is open.
   const commands: CommandAction[] = commandOpen
     ? [
-    {
-      id: 'add-cell',
-      label: 'Add cell',
-      group: 'Notebook',
-      keywords: 'new insert',
-      icon: <Plus size={13} />,
-      run: () =>
-        addCell(
-          'text',
-          activeCellId
-            ? doc.cells.findIndex((cell) => cell.id === activeCellId) + 1
-            : null,
-        ),
-    },
-    {
-      id: 'run-all',
-      label: runningAll ? 'Stop all cells' : 'Run all cells',
-      group: 'Notebook',
-      keywords: 'execute',
-      icon: runningAll ? <Square size={13} /> : <Play size={13} />,
-      run: () => void (runningAll ? stopAll() : runAll()),
-    },
-    {
-      id: 'run-from-here',
-      label: 'Run from here',
-      group: 'Notebook',
-      keywords: 'execute below cell and below',
-      icon: <Play size={13} />,
-      run: () => activeCellId && runFromHere(activeCellId),
-    },
-    {
-      id: 'run-above',
-      label: 'Run above',
-      group: 'Notebook',
-      keywords: 'execute previous cells',
-      icon: <Play size={13} />,
-      run: () => activeCellId && runAbove(activeCellId),
-    },
-    {
-      id: 'toggle-cell-layout',
-      label: 'Toggle cell layout',
-      group: 'View',
-      keywords: 'stack side by side columns output position',
-      icon: <Rows3 size={13} />,
-      run: () => {
-        if (!activeCellId) return;
-        const cell = doc.cells.find((entry) => entry.id === activeCellId);
-        if (!cell) return;
-        const current =
-          cell.layout ?? (defaultCellLayout === 'auto' ? 'stacked' : defaultCellLayout);
-        setCellLayout(activeCellId, current === 'stacked' ? 'side-by-side' : 'stacked');
-      },
-    },
-    {
-      id: 'restart-session',
-      label: 'Restart code session',
-      group: 'Notebook',
-      keywords: 'kernel memory python sage julia oscar z3 reset clear',
-      icon: <RotateCcw size={13} />,
-      run: () => void restartSession(),
-    },
-    ...sessionRuntimes.map(([runtime, label]) => ({
-      id: `restart-${runtime}`,
-      label: `Restart ${label} session`,
-      group: 'Notebook',
-      keywords: 'kernel memory reset clear',
-      icon: <RotateCcw size={13} />,
-      run: () => void restartRuntime(runtime, label),
-    })),
-    {
-      id: 'toggle-autosave',
-      label: autoSave ? 'Disable autosave' : 'Enable autosave',
-      group: 'Document',
-      keywords: 'automatic save file persist',
-      icon: <Download size={13} />,
-      run: () => {
-        const next = !autoSave;
-        setAutoSave(next);
-        savePreference(STORAGE_KEYS.autoSave, next);
-        setNotice({
-          message: next ? 'Autosave enabled' : 'Autosave disabled',
-          tone: 'info',
-        });
-      },
-    },
-    {
-      id: 'copy-diagnostics',
-      label: 'Copy diagnostics',
-      group: 'Help',
-      keywords: 'debug report support version paths runtime',
-      icon: <ClipboardCopy size={13} />,
-      run: () => {
-        const runtime = (label: string, ready: boolean, path: string, version?: string) =>
-          `${label}: ${ready ? 'ready' : 'missing'}${version ? ` (${version})` : ''} · ${
-            path || 'PATH'
-          }`;
-        const text = [
-          'Tau diagnostics',
-          `Version: ${APP_VERSION}`,
-          `Desktop app: ${IN_TAURI ? 'yes' : 'no'}`,
-          `Platform: ${navigator.userAgent}`,
-          `Document: ${filePath || 'untitled'}`,
-          runtime('SageMath', tools.sage, settings.sagePath, tools.versions?.sage),
-          runtime('Python', tools.python, settings.pythonPath, tools.versions?.python),
-          runtime('Macaulay2', tools.macaulay2, settings.macaulay2Path, tools.versions?.macaulay2),
-          runtime('Polymake', tools.polymake, settings.polymakePath, tools.versions?.polymake),
-          runtime('Oscar', tools.oscar, settings.juliaPath, tools.versions?.oscar),
-          runtime('Z3', tools.z3, settings.z3Path, tools.versions?.z3),
-          runtime('Lean', tools.lean, settings.leanPath, tools.versions?.lean),
-          runtime('Dafny', tools.dafny, settings.dafnyPath, tools.versions?.dafny),
-          runtime('Verilog', tools.verilog, settings.iverilogPath, tools.versions?.verilog),
-          runtime('LaTeX', tools.pdflatex, settings.latexPath, tools.versions?.pdflatex),
-          `Mathlib project: ${tools.mathlib ? 'detected' : 'not detected'}`,
-          `Last notice: ${notice.message}`,
-        ].join('\n');
-        void copyText(text, 'Diagnostics copied');
-      },
-    },
-    ...(changedIds.length > 0
-      ? [
-          {
-            id: 'run-changed',
-            label: `Run ${changedIds.length} changed ${changedIds.length === 1 ? 'cell' : 'cells'}`,
-            group: 'Notebook',
-            keywords: 'stale rerun edited',
-            icon: <Play size={13} />,
-            run: runChanged,
+        {
+          id: 'add-cell',
+          label: 'Add cell',
+          group: 'Notebook',
+          keywords: 'new insert',
+          icon: <Plus size={13} />,
+          run: () =>
+            addCell(
+              'text',
+              activeCellId ? doc.cells.findIndex((cell) => cell.id === activeCellId) + 1 : null,
+            ),
+        },
+        {
+          id: 'run-all',
+          label: runningAll ? 'Stop all cells' : 'Run all cells',
+          group: 'Notebook',
+          keywords: 'execute',
+          icon: runningAll ? <Square size={13} /> : <Play size={13} />,
+          run: () => void (runningAll ? stopAll() : runAll()),
+        },
+        {
+          id: 'run-from-here',
+          label: 'Run from here',
+          group: 'Notebook',
+          keywords: 'execute below cell and below',
+          icon: <Play size={13} />,
+          run: () => activeCellId && runFromHere(activeCellId),
+        },
+        {
+          id: 'run-above',
+          label: 'Run above',
+          group: 'Notebook',
+          keywords: 'execute previous cells',
+          icon: <Play size={13} />,
+          run: () => activeCellId && runAbove(activeCellId),
+        },
+        {
+          id: 'toggle-cell-layout',
+          label: 'Toggle cell layout',
+          group: 'View',
+          keywords: 'stack side by side columns output position',
+          icon: <Rows3 size={13} />,
+          run: () => {
+            if (!activeCellId) return;
+            const cell = doc.cells.find((entry) => entry.id === activeCellId);
+            if (!cell) return;
+            const current =
+              cell.layout ?? (defaultCellLayout === 'auto' ? 'stacked' : defaultCellLayout);
+            setCellLayout(activeCellId, current === 'stacked' ? 'side-by-side' : 'stacked');
           },
-        ]
-      : []),
-    {
-      id: 'find',
-      label: 'Find in notebook',
-      group: 'Notebook',
-      hint: '⌘F',
-      icon: <Search size={13} />,
-      run: () => {
-        setSearchOpen(true);
-        setSearchFocusToken((token) => token + 1);
-      },
-    },
-    {
-      id: 'shortcuts',
-      label: 'Keyboard shortcuts',
-      group: 'Help',
-      hint: '?',
-      icon: <Keyboard size={13} />,
-      run: () => setShowShortcuts(true),
-    },
-    {
-      id: 'save',
-      label: 'Save notebook',
-      group: 'Document',
-      hint: '⌘S',
-      icon: <Download size={13} />,
-      run: () => void saveDocument(),
-    },
-    {
-      id: 'save-as',
-      label: 'Save notebook as…',
-      group: 'Document',
-      hint: '⇧⌘S',
-      keywords: 'copy duplicate destination',
-      icon: <FileDown size={13} />,
-      run: () => void saveDocumentAs(),
-    },
-    {
-      id: 'open',
-      label: 'Open notebook',
-      group: 'Document',
-      hint: '⌘O',
-      icon: <FileUp size={13} />,
-      run: () => void openDocument(),
-    },
-    {
-      id: 'new',
-      label: 'New notebook',
-      group: 'Document',
-      icon: <FilePlus2 size={13} />,
-      run: () => void newDocument(),
-    },
-    {
-      id: 'example',
-      label: 'Load example notebook',
-      group: 'Document',
-      keywords: 'demo sample welcome',
-      icon: <BookOpen size={13} />,
-      run: () => void loadExample(),
-    },
-    {
-      id: 'copy-markdown',
-      label: 'Copy notebook as Markdown',
-      group: 'Document',
-      keywords: 'export clipboard',
-      icon: <ClipboardCopy size={13} />,
-      run: () =>
-        void copyText(documentToMarkdown(doc), 'Notebook copied as Markdown'),
-    },
-    {
-      id: 'export-markdown',
-      label: 'Export notebook as Markdown',
-      group: 'Document',
-      keywords: 'save md file download',
-      icon: <FileDown size={13} />,
-      run: () => void exportMarkdown(),
-    },
-    {
-      id: 'export-run-log',
-      label: 'Export run log as Markdown',
-      group: 'Document',
-      keywords: 'md output status elapsed report',
-      icon: <FileDown size={13} />,
-      run: () => void exportMarkdown({ includeMeta: true }),
-    },
-    {
-      id: 'print',
-      label: 'Print / Save as PDF',
-      group: 'Document',
-      hint: '⌘P',
-      keywords: 'paper pdf',
-      icon: <Printer size={13} />,
-      run: printNotebook,
-    },
-    ...(hasLatex
-      ? [
-          {
-            id: 'export-tex',
-            label: 'Export LaTeX source',
-            group: 'Document',
-            icon: <Download size={13} />,
-            run: () => void exportTex(),
+        },
+        {
+          id: 'restart-session',
+          label: 'Restart code session',
+          group: 'Notebook',
+          keywords: 'kernel memory python sage julia oscar z3 reset clear',
+          icon: <RotateCcw size={13} />,
+          run: () => void restartSession(),
+        },
+        ...sessionRuntimes.map(([runtime, label]) => ({
+          id: `restart-${runtime}`,
+          label: `Restart ${label} session`,
+          group: 'Notebook',
+          keywords: 'kernel memory reset clear',
+          icon: <RotateCcw size={13} />,
+          run: () => void restartRuntime(runtime, label),
+        })),
+        {
+          id: 'toggle-autosave',
+          label: autoSave ? 'Disable autosave' : 'Enable autosave',
+          group: 'Document',
+          keywords: 'automatic save file persist',
+          icon: <Download size={13} />,
+          run: () => {
+            const next = !autoSave;
+            setAutoSave(next);
+            savePreference(STORAGE_KEYS.autoSave, next);
+            setNotice({
+              message: next ? 'Autosave enabled' : 'Autosave disabled',
+              tone: 'info',
+            });
           },
-          {
-            id: 'compile-pdf',
-            label: 'Compile PDF',
-            group: 'Document',
-            icon: <FileDown size={13} />,
-            run: () => void compileDocument(),
+        },
+        {
+          id: 'copy-diagnostics',
+          label: 'Copy diagnostics',
+          group: 'Help',
+          keywords: 'debug report support version paths runtime',
+          icon: <ClipboardCopy size={13} />,
+          run: () => {
+            const runtime = (label: string, ready: boolean, path: string, version?: string) =>
+              `${label}: ${ready ? 'ready' : 'missing'}${version ? ` (${version})` : ''} · ${
+                path || 'PATH'
+              }`;
+            const text = [
+              'Tau diagnostics',
+              `Version: ${APP_VERSION}`,
+              `Desktop app: ${IN_TAURI ? 'yes' : 'no'}`,
+              `Platform: ${navigator.userAgent}`,
+              `Document: ${filePath || 'untitled'}`,
+              runtime('SageMath', tools.sage, settings.sagePath, tools.versions?.sage),
+              runtime('Python', tools.python, settings.pythonPath, tools.versions?.python),
+              runtime(
+                'Macaulay2',
+                tools.macaulay2,
+                settings.macaulay2Path,
+                tools.versions?.macaulay2,
+              ),
+              runtime('Polymake', tools.polymake, settings.polymakePath, tools.versions?.polymake),
+              runtime('Oscar', tools.oscar, settings.juliaPath, tools.versions?.oscar),
+              runtime('Z3', tools.z3, settings.z3Path, tools.versions?.z3),
+              runtime('Lean', tools.lean, settings.leanPath, tools.versions?.lean),
+              runtime('Dafny', tools.dafny, settings.dafnyPath, tools.versions?.dafny),
+              runtime('Verilog', tools.verilog, settings.iverilogPath, tools.versions?.verilog),
+              runtime('LaTeX', tools.pdflatex, settings.latexPath, tools.versions?.pdflatex),
+              `Mathlib project: ${tools.mathlib ? 'detected' : 'not detected'}`,
+              `Last notice: ${notice.message}`,
+            ].join('\n');
+            void copyText(text, 'Diagnostics copied');
           },
-        ]
-      : []),
-    ...(pdfPath
-      ? [
-          {
-            id: 'open-pdf',
-            label: 'Open PDF',
-            group: 'Document',
-            icon: <ExternalLink size={13} />,
-            run: () => void openPdf(),
+        },
+        ...(changedIds.length > 0
+          ? [
+              {
+                id: 'run-changed',
+                label: `Run ${changedIds.length} changed ${changedIds.length === 1 ? 'cell' : 'cells'}`,
+                group: 'Notebook',
+                keywords: 'stale rerun edited',
+                icon: <Play size={13} />,
+                run: runChanged,
+              },
+            ]
+          : []),
+        {
+          id: 'find',
+          label: 'Find in notebook',
+          group: 'Notebook',
+          hint: '⌘F',
+          icon: <Search size={13} />,
+          run: () => {
+            setSearchOpen(true);
+            setSearchFocusToken((token) => token + 1);
           },
-        ]
-      : []),
-    {
-      id: 'theme',
-      label: `Switch to ${nextTheme} mode`,
-      group: 'View',
-      icon: nextTheme === 'dark' ? <Moon size={13} /> : <Sun size={13} />,
-      run: () => setTheme(nextTheme),
-    },
-    {
-      id: 'reading',
-      label: readingMode ? 'Exit reading mode' : 'Enter reading mode',
-      group: 'View',
-      icon: <BookOpen size={13} />,
-      run: () => setReadingMode((value) => !value),
-    },
-    {
-      id: 'density',
-      label: density === 'compact' ? 'Use comfortable spacing' : 'Use compact spacing',
-      group: 'View',
-      icon: <Rows3 size={13} />,
-      run: () => setDensity((value) => (value === 'compact' ? 'comfortable' : 'compact')),
-    },
-    {
-      id: 'sidebar',
-      label: sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar',
-      group: 'View',
-      icon: sidebarCollapsed ? <PanelLeftOpen size={13} /> : <PanelLeftClose size={13} />,
-      run: () => setSidebarCollapsed((value) => !value),
-    },
-    {
-      id: 'collapse-all',
-      label: 'Collapse all cells',
-      group: 'View',
-      run: () => setCollapsedCells(doc.cells.map((cell) => cell.id)),
-    },
-    {
-      id: 'expand-all',
-      label: 'Expand all cells',
-      group: 'View',
-      run: () => setCollapsedCells([]),
-    },
-    {
-      id: 'settings',
-      label: 'Runtime settings',
-      group: 'Workspace',
-      icon: <Settings2 size={13} />,
-      run: () => openSettings(),
-    },
-    {
-      id: 'check-updates',
-      label: 'Check for updates',
-      group: 'Workspace',
-      keywords: 'version upgrade release',
-      icon: <RefreshCw size={13} />,
-      run: () => void checkForUpdates(),
-    },
-    ...doc.cells.map((cell, index) => ({
-      id: `cell-${cell.id}`,
-      label: `Go to cell #${index + 1} · ${CELL_LABELS[cell.kind]}`,
-      group: 'Cells',
-      keywords: cell.source.slice(0, 80),
-      icon: <CellIcon kind={cell.kind} size={13} />,
-      run: () => goToCell(cell.id),
-    })),
-    ]
+        },
+        {
+          id: 'shortcuts',
+          label: 'Keyboard shortcuts',
+          group: 'Help',
+          hint: '?',
+          icon: <Keyboard size={13} />,
+          run: () => setShowShortcuts(true),
+        },
+        {
+          id: 'save',
+          label: 'Save notebook',
+          group: 'Document',
+          hint: '⌘S',
+          icon: <Download size={13} />,
+          run: () => void saveDocument(),
+        },
+        {
+          id: 'save-as',
+          label: 'Save notebook as…',
+          group: 'Document',
+          hint: '⇧⌘S',
+          keywords: 'copy duplicate destination',
+          icon: <FileDown size={13} />,
+          run: () => void saveDocumentAs(),
+        },
+        {
+          id: 'open',
+          label: 'Open notebook',
+          group: 'Document',
+          hint: '⌘O',
+          icon: <FileUp size={13} />,
+          run: () => void openDocument(),
+        },
+        {
+          id: 'new',
+          label: 'New notebook',
+          group: 'Document',
+          icon: <FilePlus2 size={13} />,
+          run: () => void newDocument(),
+        },
+        {
+          id: 'example',
+          label: 'Load example notebook',
+          group: 'Document',
+          keywords: 'demo sample welcome',
+          icon: <BookOpen size={13} />,
+          run: () => void loadExample(),
+        },
+        {
+          id: 'copy-markdown',
+          label: 'Copy notebook as Markdown',
+          group: 'Document',
+          keywords: 'export clipboard',
+          icon: <ClipboardCopy size={13} />,
+          run: () => void copyText(documentToMarkdown(doc), 'Notebook copied as Markdown'),
+        },
+        {
+          id: 'export-markdown',
+          label: 'Export notebook as Markdown',
+          group: 'Document',
+          keywords: 'save md file download',
+          icon: <FileDown size={13} />,
+          run: () => void exportMarkdown(),
+        },
+        {
+          id: 'export-run-log',
+          label: 'Export run log as Markdown',
+          group: 'Document',
+          keywords: 'md output status elapsed report',
+          icon: <FileDown size={13} />,
+          run: () => void exportMarkdown({ includeMeta: true }),
+        },
+        {
+          id: 'print',
+          label: 'Print / Save as PDF',
+          group: 'Document',
+          hint: '⌘P',
+          keywords: 'paper pdf',
+          icon: <Printer size={13} />,
+          run: printNotebook,
+        },
+        ...(hasLatex
+          ? [
+              {
+                id: 'export-tex',
+                label: 'Export LaTeX source',
+                group: 'Document',
+                icon: <Download size={13} />,
+                run: () => void exportTex(),
+              },
+              {
+                id: 'compile-pdf',
+                label: 'Compile PDF',
+                group: 'Document',
+                icon: <FileDown size={13} />,
+                run: () => void compileDocument(),
+              },
+            ]
+          : []),
+        ...(pdfPath
+          ? [
+              {
+                id: 'open-pdf',
+                label: 'Open PDF',
+                group: 'Document',
+                icon: <ExternalLink size={13} />,
+                run: () => void openPdf(),
+              },
+            ]
+          : []),
+        {
+          id: 'theme',
+          label: `Switch to ${nextTheme} mode`,
+          group: 'View',
+          icon: nextTheme === 'dark' ? <Moon size={13} /> : <Sun size={13} />,
+          run: () => setTheme(nextTheme),
+        },
+        {
+          id: 'reading',
+          label: readingMode ? 'Exit reading mode' : 'Enter reading mode',
+          group: 'View',
+          icon: <BookOpen size={13} />,
+          run: () => setReadingMode((value) => !value),
+        },
+        {
+          id: 'density',
+          label: density === 'compact' ? 'Use comfortable spacing' : 'Use compact spacing',
+          group: 'View',
+          icon: <Rows3 size={13} />,
+          run: () => setDensity((value) => (value === 'compact' ? 'comfortable' : 'compact')),
+        },
+        {
+          id: 'sidebar',
+          label: sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar',
+          group: 'View',
+          icon: sidebarCollapsed ? <PanelLeftOpen size={13} /> : <PanelLeftClose size={13} />,
+          run: () => setSidebarCollapsed((value) => !value),
+        },
+        {
+          id: 'collapse-all',
+          label: 'Collapse all cells',
+          group: 'View',
+          run: () => setCollapsedCells(doc.cells.map((cell) => cell.id)),
+        },
+        {
+          id: 'expand-all',
+          label: 'Expand all cells',
+          group: 'View',
+          run: () => setCollapsedCells([]),
+        },
+        {
+          id: 'settings',
+          label: 'Runtime settings',
+          group: 'Workspace',
+          icon: <Settings2 size={13} />,
+          run: () => openSettings(),
+        },
+        {
+          id: 'check-updates',
+          label: 'Check for updates',
+          group: 'Workspace',
+          keywords: 'version upgrade release',
+          icon: <RefreshCw size={13} />,
+          run: () => void checkForUpdates(),
+        },
+        ...doc.cells.map((cell, index) => ({
+          id: `cell-${cell.id}`,
+          label: `Go to cell #${index + 1} · ${CELL_LABELS[cell.kind]}`,
+          group: 'Cells',
+          keywords: cell.source.slice(0, 80),
+          icon: <CellIcon kind={cell.kind} size={13} />,
+          run: () => goToCell(cell.id),
+        })),
+      ]
     : [];
 
   return (
@@ -2427,19 +2397,21 @@ export default function App() {
           className="add-cell-trigger"
           onClick={() => addCell()}
           title="Add a text cell"
+          aria-label="Add a cell"
         >
           <Plus size={15} /> {!sidebarCollapsed && 'Add cell'}
         </button>
 
         <section className="side-section">
           {!sidebarCollapsed && <span className="side-label">RUNTIMES</span>}
-          <div className="runtime-list" aria-label="Local runtimes">
+          <div className="runtime-list" role="group" aria-label="Local runtimes">
             {runtimes.map(({ label, available, tab }) => (
               <button
                 key={label}
                 type="button"
                 className={`runtime-row ${available ? 'on' : ''}`}
                 title={`${label} ${available ? 'detected' : 'not detected'} · open settings`}
+                aria-label={`${label} ${available ? 'detected' : 'not detected'}`}
                 onClick={() => openSettings(tab)}
               >
                 <i className={available ? 'dot green' : 'dot'} />
@@ -2505,6 +2477,7 @@ export default function App() {
               type="button"
               onClick={() => setReadingMode((value) => !value)}
               title="Toggle reading mode"
+              aria-label="Toggle reading mode"
               aria-pressed={readingMode}
             >
               <BookOpen size={14} />
@@ -2518,6 +2491,7 @@ export default function App() {
                 setDensity((value) => (value === 'compact' ? 'comfortable' : 'compact'))
               }
               title="Toggle cell spacing"
+              aria-label="Toggle cell spacing"
               aria-pressed={density === 'comfortable'}
             >
               <Rows3 size={14} />
@@ -2531,7 +2505,12 @@ export default function App() {
         <section className="side-section">
           {!sidebarCollapsed && <span className="side-label">WORKSPACE</span>}
           <div className="side-actions">
-            <button type="button" onClick={() => void newDocument()} title="New notebook">
+            <button
+              type="button"
+              onClick={() => void newDocument()}
+              title="New notebook"
+              aria-label="New notebook"
+            >
               <FilePlus2 size={14} />
               {!sidebarCollapsed && <span>New notebook</span>}
             </button>
@@ -2539,11 +2518,17 @@ export default function App() {
               type="button"
               onClick={() => setTheme(nextTheme)}
               title={`Switch to ${nextTheme} mode`}
+              aria-label={`Switch to ${nextTheme} mode`}
             >
               {theme === 'dark' ? <Sun size={14} /> : <Moon size={14} />}
               {!sidebarCollapsed && <span>{theme === 'dark' ? 'Light mode' : 'Dark mode'}</span>}
             </button>
-            <button type="button" onClick={() => openSettings()} title="Runtime settings">
+            <button
+              type="button"
+              onClick={() => openSettings()}
+              title="Runtime settings"
+              aria-label="Runtime settings"
+            >
               <Settings2 size={14} />
               {!sidebarCollapsed && <span>Runtime settings</span>}
             </button>
@@ -2551,6 +2536,7 @@ export default function App() {
               type="button"
               onClick={() => void checkForUpdates()}
               title="Check for updates"
+              aria-label="Check for updates"
             >
               <RefreshCw size={14} />
               {!sidebarCollapsed && <span>Check for updates</span>}
@@ -2607,9 +2593,7 @@ export default function App() {
 
         {!trusted && (
           <div className="draft-banner trust-banner" role="alert">
-            <span>
-              This notebook was opened from a file. Its code runs with your permissions.
-            </span>
+            <span>This notebook was opened from a file. Its code runs with your permissions.</span>
             <div className="draft-actions">
               <button type="button" className="run" onClick={() => setTrust(true)}>
                 Trust notebook
@@ -2741,11 +2725,7 @@ export default function App() {
               onClick={() => void (docBusy ? cancelDocument() : compileDocument())}
               disabled={!hasLatex && !docBusy}
             >
-              {docBusy ? (
-                <Square size={14} fill="currentColor" />
-              ) : (
-                <FileDown size={14} />
-              )}
+              {docBusy ? <Square size={14} fill="currentColor" /> : <FileDown size={14} />}
               <span className="btn-label">{docBusy ? 'Stop' : 'Compile PDF'}</span>
             </button>
             {pdfPath && (
@@ -2794,87 +2774,19 @@ export default function App() {
           <div className="cells">
             <h1 className="print-only-title">{doc.title}</h1>
             {freshNotebook && (
-              <section className="starter-panel" aria-label="Start a notebook">
-                <div className="starter-head">
-                  <span className="eyebrow">START WITH</span>
-                  <p>A template, a file, or a blank cell.</p>
-                </div>
-                <div className="starter-grid">
-                  {STARTER_TEMPLATES.map((template) => (
-                    <button
-                      key={template.id}
-                      type="button"
-                      className="starter-card"
-                      onClick={() => applyTemplate(template)}
-                    >
-                      <span className={`kind-icon ${template.kind}`}>
-                        <CellIcon kind={template.kind} size={15} />
-                      </span>
-                      <span className="starter-text">
-                        <b>{template.title}</b>
-                        <small>{template.description}</small>
-                      </span>
-                    </button>
-                  ))}
-                </div>
-                <div className="starter-actions">
-                  <button type="button" onClick={() => void openDocument()}>
-                    <FileUp size={13} /> Open a .tau file
-                  </button>
-                  <button type="button" onClick={() => addCell()}>
-                    <Plus size={13} /> Add a cell
-                  </button>
-                  <button type="button" onClick={() => setCommandOpen(true)}>
-                    <Command size={13} /> Command palette <kbd>⌘K</kbd>
-                  </button>
-                  <button type="button" onClick={() => void loadExample()}>
-                    <BookOpen size={13} /> Example notebook
-                  </button>
-                </div>
-                <div className="starter-runtimes">
-                  <span className="eyebrow">RUNTIMES</span>
-                  <div className="starter-runtime-list">
-                    {runtimes.map(({ label, available, tab }) => (
-                      <button
-                        key={label}
-                        type="button"
-                        className={available ? 'on' : ''}
-                        onClick={() => openSettings(tab)}
-                        title={
-                          available
-                            ? `${label} detected`
-                            : `${label} not detected · open settings to set a path`
-                        }
-                      >
-                        <i className={available ? 'dot green' : 'dot'} /> {label}
-                      </button>
-                    ))}
-                  </div>
-                  <small>
-                    Detected automatically. Set custom executable paths in Settings.
-                  </small>
-                </div>
-                {IN_TAURI && recentDocs.length > 0 && (
-                  <div className="starter-recents">
-                    <span className="eyebrow">RECENT</span>
-                    <div className="starter-recent-list">
-                      {recentDocs.map((entry) => (
-                        <button
-                          key={entry.path}
-                          type="button"
-                          className="starter-recent"
-                          title={entry.path}
-                          onClick={() => void openRecent(entry)}
-                        >
-                          <History size={12} />
-                          <span>{entry.title}</span>
-                          <small>{baseName(entry.path)}</small>
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                )}
-              </section>
+              <StarterPanel
+                templates={STARTER_TEMPLATES}
+                runtimes={runtimes}
+                recentDocs={recentDocs}
+                showRecents={IN_TAURI}
+                onApplyTemplate={applyTemplate}
+                onOpenDocument={() => void openDocument()}
+                onAddCell={() => addCell()}
+                onOpenCommandPalette={() => setCommandOpen(true)}
+                onLoadExample={() => void loadExample()}
+                onOpenSettings={openSettings}
+                onOpenRecent={(entry) => void openRecent(entry)}
+              />
             )}
             {doc.cells.map((cell, index) => (
               <div
@@ -2891,44 +2803,47 @@ export default function App() {
                     <Plus size={12} />
                   </button>
                 </div>
-                <CellCard
-                  cell={cell}
-                  index={index}
-                  total={doc.cells.length}
-                  busy={busyCells.has(cell.id)}
-                  runMark={cellRunMark(cell, runSources[cell.id], busyCells.has(cell.id))}
-                  stale={staleIds.has(cell.id)}
-                  dragging={draggingId === cell.id}
-                  active={activeCellId === cell.id}
-                  readingMode={readingMode}
-                  trusted={trusted}
-                  collapsed={collapsedCells.includes(cell.id)}
-                  canRunFromHere={doc.cells.slice(index).some(isRunnableCell)}
-                  canRunAbove={doc.cells.slice(0, index).some(isRunnableCell)}
-                  onSourceChange={updateSource}
-                  onRun={handleRunCell}
-                  onCancel={handleCancelCell}
-                  onCompile={handleCompileCell}
-                  onRunFromHere={runFromHere}
-                  onRunAbove={runAbove}
-                  onOpenSettings={openSettings}
-                  onToggleCollapsed={toggleCellCollapsed}
-                  onDelete={deleteCell}
-                  onDragStart={setDraggingId}
-                  onDragEnd={handleDragEnd}
-                  onDropOn={handleDropOn}
-                  onMoveBy={moveCellBy}
-                  onMoveTo={moveCellTo}
-                  onInsertAt={insertCellAt}
-                  onChangeLayout={setCellLayout}
-                  onDuplicate={duplicateCell}
-                  onChangeKind={changeCellKind}
-                  onClearOutput={clearCellOutput}
-                  onCopyText={handleCopyText}
-                  onFocusCell={handleFocusCell}
-                  registerEditor={registerEditor}
-                  registerCard={registerCard}
-                />
+                {/* One broken cell must not take the whole notebook down. */}
+                <ErrorBoundary>
+                  <CellCard
+                    cell={cell}
+                    index={index}
+                    total={doc.cells.length}
+                    busy={busyCells.has(cell.id)}
+                    runMark={cellRunMark(cell, runSources[cell.id], busyCells.has(cell.id))}
+                    stale={staleIds.has(cell.id)}
+                    dragging={draggingId === cell.id}
+                    active={activeCellId === cell.id}
+                    readingMode={readingMode}
+                    trusted={trusted}
+                    collapsed={collapsedCells.includes(cell.id)}
+                    canRunFromHere={runnableFromHere[index] ?? false}
+                    canRunAbove={runnableAbove[index] ?? false}
+                    onSourceChange={updateSource}
+                    onRun={handleRunCell}
+                    onCancel={handleCancelCell}
+                    onCompile={handleCompileCell}
+                    onRunFromHere={runFromHere}
+                    onRunAbove={runAbove}
+                    onOpenSettings={openSettings}
+                    onToggleCollapsed={toggleCellCollapsed}
+                    onDelete={deleteCell}
+                    onDragStart={setDraggingId}
+                    onDragEnd={handleDragEnd}
+                    onDropOn={handleDropOn}
+                    onMoveBy={moveCellBy}
+                    onMoveTo={moveCellTo}
+                    onInsertAt={insertCellAt}
+                    onChangeLayout={setCellLayout}
+                    onDuplicate={duplicateCell}
+                    onChangeKind={changeCellKind}
+                    onClearOutput={clearCellOutput}
+                    onCopyText={handleCopyText}
+                    onFocusCell={handleFocusCell}
+                    registerEditor={registerEditor}
+                    registerCard={registerCard}
+                  />
+                </ErrorBoundary>
               </div>
             ))}
             <button
@@ -2941,82 +2856,21 @@ export default function App() {
             </button>
           </div>
 
-          <div className="statusbar">
-            <span className={`notice ${noticeTone}`} role="status" aria-live="polite">
-              <i
-                className={
-                  noticeTone === 'error'
-                    ? 'dot red'
-                    : noticeTone === 'success'
-                      ? 'dot green'
-                      : 'dot'
-                }
-              />
-              {notice.message}
-            </span>
-            <span className="status-meta">
-              {changedIds.length > 0 && busyCells.size === 0 && (
-                <button
-                  type="button"
-                  className="changed-count"
-                  onClick={runChanged}
-                  title="Run cells edited since their last run"
-                >
-                  <i className="dot amber" /> {changedIds.length} changed
-                </button>
-              )}
-              {failedCell && busyCells.size === 0 && (
-                <button
-                  type="button"
-                  className="changed-count failed-count"
-                  onClick={() => goToCell(failedCell.id)}
-                  title="Jump to the first failed cell"
-                >
-                  <i className="dot red" /> Failed
-                </button>
-              )}
-              {busyCells.size > 0 ? (
-                <button
-                  type="button"
-                  className="running-count"
-                  onClick={() => {
-                    const first = doc.cells.find((cell) => busyCells.has(cell.id));
-                    if (first) goToCell(first.id);
-                  }}
-                  title="Jump to a running cell"
-                >
-                  <Loader2 size={10} className="spin" /> Running {busyCells.size}…
-                </button>
-              ) : (
-                <span>
-                  {readyRuntimes}/{runtimes.length} runtimes ready
-                </span>
-              )}
-              {hasCodeCells && (
-                <button
-                  type="button"
-                  className="session-chip"
-                  onClick={() => void restartSession()}
-                  title="Restart every code session for this notebook to clear all definitions and state."
-                >
-                  <RotateCcw size={10} /> Restart session
-                </button>
-              )}
-              {autoSave && (
-                <span
-                  className="autosave-chip"
-                  title={
-                    filePath
-                      ? 'Changes are written to the notebook file automatically'
-                      : 'Autosave starts after the notebook has been saved once'
-                  }
-                >
-                  <i className="dot green" /> Autosave
-                </span>
-              )}
-              <span>TAU {APP_VERSION} · OFFLINE-FIRST</span>
-            </span>
-          </div>
+          <StatusBar
+            notice={notice}
+            changedCount={changedIds.length}
+            busyCount={busyCells.size}
+            firstBusyCellId={firstBusyCellId}
+            failedCellId={failedCell?.id}
+            readyRuntimes={readyRuntimes}
+            runtimeCount={runtimes.length}
+            hasCodeCells={hasCodeCells}
+            autoSave={autoSave}
+            filePath={filePath}
+            onRunChanged={runChanged}
+            onGoToCell={goToCell}
+            onRestartSession={() => void restartSession()}
+          />
         </main>
       </div>
 
@@ -3037,9 +2891,7 @@ export default function App() {
         />
       )}
 
-      {commandOpen && (
-        <CommandPalette actions={commands} onClose={() => setCommandOpen(false)} />
-      )}
+      {commandOpen && <CommandPalette actions={commands} onClose={() => setCommandOpen(false)} />}
 
       {showShortcuts && <ShortcutCheatSheet onClose={() => setShowShortcuts(false)} />}
 

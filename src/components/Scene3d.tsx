@@ -72,7 +72,14 @@ export interface Scene3dData {
   surfaces?: SurfaceDesc[];
 }
 
-/** Parse a scene payload, returning null for anything malformed. */
+/** Reject payloads that would build absurd geometry (memory/CPU exhaustion). */
+const MAX_SCENE_ELEMENTS = 1_000_000;
+
+/**
+ * Parse a scene payload, returning null for anything malformed. Saved scenes
+ * come from disk, so every array the builder indexes is validated here rather
+ * than trusted.
+ */
 export function parseScene3d(data: string): Scene3dData | null {
   let parsed: unknown;
   try {
@@ -87,9 +94,41 @@ export function parseScene3d(data: string): Scene3dData | null {
     (bound) =>
       bound &&
       typeof bound === 'object' &&
-      [bound.x, bound.y, bound.z].every((value) => typeof value === 'number' && Number.isFinite(value)),
+      [bound.x, bound.y, bound.z].every(
+        (value) => typeof value === 'number' && Number.isFinite(value),
+      ),
   );
-  return valid ? (scene as Scene3dData) : null;
+  if (!valid) return null;
+
+  let elements = 0;
+  const surfaces = Array.isArray(scene.surfaces) ? scene.surfaces : [];
+  for (const surface of surfaces) {
+    if (!surface || typeof surface !== 'object') return null;
+    if (!Array.isArray(surface.vertices) || !Array.isArray(surface.faces)) return null;
+    elements += surface.vertices.length;
+    for (const face of surface.faces) {
+      if (!Array.isArray(face)) return null;
+      elements += face.length;
+      // Out-of-range indices would index past the vertex list while building.
+      if (
+        face.some(
+          (index) => !Number.isInteger(index) || index < 0 || index >= surface.vertices.length,
+        )
+      ) {
+        return null;
+      }
+    }
+  }
+  const lines = Array.isArray(scene.lines) ? scene.lines : [];
+  for (const line of lines) {
+    if (!line || !Array.isArray(line.points)) return null;
+    elements += line.points.length;
+  }
+  if (Array.isArray(scene.points)) elements += scene.points.length;
+  if (Array.isArray(scene.texts)) elements += scene.texts.length;
+  if (elements > MAX_SCENE_ELEMENTS) return null;
+
+  return scene as Scene3dData;
 }
 
 export interface BuiltScene {
@@ -206,8 +245,9 @@ export function buildScene(data: Scene3dData, aspect: number): BuiltScene {
   if (zRange > autoAspect * rzRange && autoScaling[2]) a[2] = (autoAspect * rzRange) / zRange;
 
   const midToCorner =
-    Math.sqrt(a[0] * a[0] * xRange * xRange + a[1] * a[1] * yRange * yRange + a[2] * a[2] * zRange * zRange) /
-    2;
+    Math.sqrt(
+      a[0] * a[0] * xRange * xRange + a[1] * a[1] * yRange * yRange + a[2] * a[2] * zRange * zRange,
+    ) / 2;
   const mid = new THREE.Vector3(
     (b[0].x + b[1].x) / 2,
     (b[0].y + b[1].y) / 2,
@@ -227,9 +267,7 @@ export function buildScene(data: Scene3dData, aspect: number): BuiltScene {
   }
 
   if (options.axes) {
-    scene.add(
-      new THREE.AxesHelper(Math.min(a[0] * b[1].x, a[1] * b[1].y, a[2] * b[1].z)),
-    );
+    scene.add(new THREE.AxesHelper(Math.min(a[0] * b[1].x, a[1] * b[1].y, a[2] * b[1].z)));
   }
 
   const projection = options.projection === 'orthographic' ? 'orthographic' : 'perspective';
@@ -307,25 +345,125 @@ export function buildScene(data: Scene3dData, aspect: number): BuiltScene {
 
     const xm = mid.x.toFixed(decimals);
     const xOffset = offsetRatio * a[1] * yRange;
-    addLabel(scene, `${labels[0]}=${xm}`, a[0] * mid.x, a[1] * b[1].y + xOffset, a[2] * b[0].z, styles[0] ?? {}, options, midToCorner, orthographic);
-    addLabel(scene, b[0].x.toFixed(decimals), a[0] * b[0].x, a[1] * b[1].y + xOffset, a[2] * b[0].z, styles[0] ?? {}, options, midToCorner, orthographic);
-    addLabel(scene, b[1].x.toFixed(decimals), a[0] * b[1].x, a[1] * b[1].y + xOffset, a[2] * b[0].z, styles[0] ?? {}, options, midToCorner, orthographic);
+    addLabel(
+      scene,
+      `${labels[0]}=${xm}`,
+      a[0] * mid.x,
+      a[1] * b[1].y + xOffset,
+      a[2] * b[0].z,
+      styles[0] ?? {},
+      options,
+      midToCorner,
+      orthographic,
+    );
+    addLabel(
+      scene,
+      b[0].x.toFixed(decimals),
+      a[0] * b[0].x,
+      a[1] * b[1].y + xOffset,
+      a[2] * b[0].z,
+      styles[0] ?? {},
+      options,
+      midToCorner,
+      orthographic,
+    );
+    addLabel(
+      scene,
+      b[1].x.toFixed(decimals),
+      a[0] * b[1].x,
+      a[1] * b[1].y + xOffset,
+      a[2] * b[0].z,
+      styles[0] ?? {},
+      options,
+      midToCorner,
+      orthographic,
+    );
 
     const ym = mid.y.toFixed(decimals);
     const yOffset = offsetRatio * a[0] * xRange;
-    addLabel(scene, `${labels[1]}=${ym}`, a[0] * b[1].x + yOffset, a[1] * mid.y, a[2] * b[0].z, styles[1] ?? {}, options, midToCorner, orthographic);
-    addLabel(scene, b[0].y.toFixed(decimals), a[0] * b[1].x + yOffset, a[1] * b[0].y, a[2] * b[0].z, styles[1] ?? {}, options, midToCorner, orthographic);
-    addLabel(scene, b[1].y.toFixed(decimals), a[0] * b[1].x + yOffset, a[1] * b[1].y, a[2] * b[0].z, styles[1] ?? {}, options, midToCorner, orthographic);
+    addLabel(
+      scene,
+      `${labels[1]}=${ym}`,
+      a[0] * b[1].x + yOffset,
+      a[1] * mid.y,
+      a[2] * b[0].z,
+      styles[1] ?? {},
+      options,
+      midToCorner,
+      orthographic,
+    );
+    addLabel(
+      scene,
+      b[0].y.toFixed(decimals),
+      a[0] * b[1].x + yOffset,
+      a[1] * b[0].y,
+      a[2] * b[0].z,
+      styles[1] ?? {},
+      options,
+      midToCorner,
+      orthographic,
+    );
+    addLabel(
+      scene,
+      b[1].y.toFixed(decimals),
+      a[0] * b[1].x + yOffset,
+      a[1] * b[1].y,
+      a[2] * b[0].z,
+      styles[1] ?? {},
+      options,
+      midToCorner,
+      orthographic,
+    );
 
     const zm = mid.z.toFixed(decimals);
     const zOffset = offsetRatio * a[1] * yRange;
-    addLabel(scene, `${labels[2]}=${zm}`, a[0] * b[1].x, a[1] * b[0].y - zOffset, a[2] * mid.z, styles[2] ?? {}, options, midToCorner, orthographic);
-    addLabel(scene, b[0].z.toFixed(decimals), a[0] * b[1].x, a[1] * b[0].y - zOffset, a[2] * b[0].z, styles[2] ?? {}, options, midToCorner, orthographic);
-    addLabel(scene, b[1].z.toFixed(decimals), a[0] * b[1].x, a[1] * b[0].y - zOffset, a[2] * b[1].z, styles[2] ?? {}, options, midToCorner, orthographic);
+    addLabel(
+      scene,
+      `${labels[2]}=${zm}`,
+      a[0] * b[1].x,
+      a[1] * b[0].y - zOffset,
+      a[2] * mid.z,
+      styles[2] ?? {},
+      options,
+      midToCorner,
+      orthographic,
+    );
+    addLabel(
+      scene,
+      b[0].z.toFixed(decimals),
+      a[0] * b[1].x,
+      a[1] * b[0].y - zOffset,
+      a[2] * b[0].z,
+      styles[2] ?? {},
+      options,
+      midToCorner,
+      orthographic,
+    );
+    addLabel(
+      scene,
+      b[1].z.toFixed(decimals),
+      a[0] * b[1].x,
+      a[1] * b[0].y - zOffset,
+      a[2] * b[1].z,
+      styles[2] ?? {},
+      options,
+      midToCorner,
+      orthographic,
+    );
   }
 
   for (const text of data.texts ?? []) {
-    addLabel(scene, text.text, a[0] * text.x, a[1] * text.y, a[2] * text.z, text, options, midToCorner, orthographic);
+    addLabel(
+      scene,
+      text.text,
+      a[0] * text.x,
+      a[1] * text.y,
+      a[2] * text.z,
+      text,
+      options,
+      midToCorner,
+      orthographic,
+    );
   }
 
   for (const point of data.points ?? []) {
@@ -440,7 +578,11 @@ function disposeScene(scene: THREE.Scene): void {
   scene.traverse((object) => {
     const mesh = object as THREE.Mesh;
     mesh.geometry?.dispose?.();
-    const materials = Array.isArray(mesh.material) ? mesh.material : mesh.material ? [mesh.material] : [];
+    const materials = Array.isArray(mesh.material)
+      ? mesh.material
+      : mesh.material
+        ? [mesh.material]
+        : [];
     for (const material of materials) {
       const map = (material as THREE.MeshBasicMaterial).map;
       map?.dispose?.();

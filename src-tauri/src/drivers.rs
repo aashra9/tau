@@ -34,7 +34,11 @@ class _Tee:
         _room = _MAX_CAPTURE - self._capture.tell()
         if _room > 0:
             self._capture.write(_text[:_room])
-        _emit({'id': _current_id, 'partial': True, 'stream': self._stream, 'text': _text})
+        # Stream in bounded chunks: one huge write must not build a huge JSON
+        # line in the child before the Rust side can truncate it.
+        for _start in range(0, len(_text), 65536):
+            _emit({'id': _current_id, 'partial': True, 'stream': self._stream,
+                   'text': _text[_start:_start + 65536]})
         return len(_text)
     def flush(self):
         pass
@@ -106,7 +110,7 @@ end
 function tau_respond(id::AbstractString, ok::Bool, out::AbstractString, err::AbstractString, displays)
     println(
         TAU_OUT,
-        "{\"id\":\"", id, "\",\"ok\":", ok ? "true" : "false",
+        "{\"id\":", tau_json_string(id), ",\"ok\":", ok ? "true" : "false",
         ",\"stdout\":", tau_json_string(out),
         ",\"stderr\":", tau_json_string(err),
         ",\"displays\":", tau_displays_json(displays), "}",
@@ -116,9 +120,14 @@ end
 
 struct TauDisplay <: AbstractDisplay end
 const TAU_DISPLAYS = Tuple{String, String}[]
+# Bound rich displays so a loop of large plots cannot exhaust memory.
+const TAU_MAX_DISPLAY = 4_000_000
+const TAU_DISPLAY_TOTAL = Ref(0)
 
 function tau_push_display(mime::String, bytes::Vector{UInt8})
     data = startswith(mime, "text/") ? String(copy(bytes)) : base64encode(bytes)
+    TAU_DISPLAY_TOTAL[] + length(data) > TAU_MAX_DISPLAY && return
+    TAU_DISPLAY_TOTAL[] += length(data)
     push!(TAU_DISPLAYS, (mime, data))
 end
 
@@ -165,8 +174,8 @@ function tau_emit_partial(id::AbstractString, name::AbstractString, text::Abstra
     lock(TAU_WRITE_LOCK) do
         println(
             TAU_OUT,
-            "{\"id\":\"", id, "\",\"partial\":true,\"stream\":\"", name,
-            "\",\"text\":", tau_json_string(text), "}",
+            "{\"id\":", tau_json_string(id), ",\"partial\":true,\"stream\":", tau_json_string(name),
+            ",\"text\":", tau_json_string(text), "}",
         )
         flush(TAU_OUT)
     end
@@ -214,6 +223,7 @@ end
 
 function tau_run_cell(id::AbstractString, code::AbstractString)
     empty!(TAU_DISPLAYS)
+    TAU_DISPLAY_TOTAL[] = 0
     marker = collect(codeunits("TAU_END_$(time_ns())"))
     out_read, out_write = redirect_stdout()
     err_read, err_write = redirect_stderr()

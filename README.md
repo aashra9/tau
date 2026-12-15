@@ -4,7 +4,10 @@ Tau is a Tauri + React desktop prototype for `.tau` notebooks containing Markdow
 
 **New to Tau? Read the [User Guide](USER_GUIDE.md)** for a full walkthrough of the workspace, settings, shortcuts, runtimes, and troubleshooting.
 
-## Requirements (macOS Apple Silicon)
+## Requirements (macOS)
+
+The release build is a universal binary, so Apple Silicon and Intel Macs are
+both supported. The instructions below assume a standard macOS toolchain.
 
 - Node.js 22.12+ (or a later LTS) and npm
 - Rust toolchain (`rustup`)
@@ -47,9 +50,13 @@ Useful checks:
 
 ```bash
 npm run typecheck   # TypeScript only
+npm run lint        # Biome lint + format check
+npm run format      # Biome lint + format, applying fixes
+npm run build       # Type-check and produce the frontend bundle
 npm run check       # TypeScript + cargo check
 npm run test:rust   # Rust unit tests (timeouts, command execution)
 npm run test:lib    # Pure TypeScript helpers (needs Node 22.6+ for type stripping)
+npm run test:ui     # Component and app tests (Vitest + Testing Library)
 ```
 
 ## Using Tau
@@ -68,7 +75,7 @@ npm run test:lib    # Pure TypeScript helpers (needs Node 22.6+ for type strippi
 - **Draft recovery**: unsaved edits are autosaved locally and offered back after a crash or restart.
 - **Run controls**: each executable cell can be run or cancelled, and **Run all** executes every SageMath, Python, Macaulay2, Polymake, Oscar, Z3, Dafny, Verilog, and Lean cell in order with a **Stop all** action. The `…` menu can also **Run from here** or **Run above**. A status chip shows Running, OK, or Error with the last execution time, and an errored cell offers a **Settings** shortcut. A **Changed** chip marks a cell whose source was edited since its last run; the status bar and command palette then offer **Run changed cells**. The running count in the status bar jumps to a running cell.
 - **Runtime settings** (executable paths, Lean project directory, timeout, value display) are remembered on this device via local storage.
-- **Keyboard shortcuts**: `⌘S` save, `⌘O` open, `⌘P` print, `⌘K` commands, `⌘F` find, `⌘G`/`⇧⌘G` next/previous match, `?` shortcut sheet, `⇧↵` (or `⌘↵`) run or compile the focused cell, `Tab`/`⇧Tab` indent, `⌘B`/`⌘I` bold/italic in Markdown, `⌥⌘↑/↓` move the focused cell, `⌥⌘J/K` focus the next/previous cell, `⇧⌘D` duplicate.
+- **Keyboard shortcuts**: `⌘S` save, `⌘O` open, `⌘P` print, `⌘K` commands, `⌘F` find, `⌘G`/`⇧⌘G` next/previous match, `?` shortcut sheet, `⇧↵` runs or compiles the focused cell (`⌘↵` works while editing a cell), `Tab`/`⇧Tab` indent, `⌘B`/`⌘I` bold/italic in Markdown, `⌥⌘↑/↓` move the focused cell, `⌥⌘J/K` focus the next/previous cell, `⇧⌘D` duplicate.
 - **Timeouts**: every SageMath, Python, Macaulay2, Polymake, Oscar, Z3, Dafny, Verilog, Lean, and LaTeX subprocess is stopped after the configured timeout (120 seconds by default) so a runaway cell cannot hang the app.
 - **LaTeX**: the live preview renders basic inline and display math. Each LaTeX cell can be compiled individually, or use `Compile PDF` in the notebook header to compile all LaTeX cells into one PDF with an **Open PDF** action.
 - **Markdown**: the preview renders headings, paragraphs, lists, blockquotes, fenced code, emphasis, inline code, and inline math. Raw HTML is never injected. Lists and blockquotes continue on `Enter`, and brackets and quotes pair while typing.
@@ -181,6 +188,11 @@ platform-specific toolchains with their own licenses and update cycles. Tau inst
 If you want a zero-setup download later, add an optional "managed Python" helper
 (uv or python-build-standalone) as a separate signed component; keep SageMath,
 Macaulay2, Polymake, Lean, and TeX external. Never silently download or execute runtimes.
+
+## License
+
+Proprietary; all rights reserved. See [LICENSE](LICENSE). Third-party
+dependencies keep their own licenses.
 
 ## Security note
 

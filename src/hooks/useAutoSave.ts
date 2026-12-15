@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react';
 import { serializeDocument } from '../lib/document';
-import { writeDocumentText } from '../lib/documentIO';
+import { isDiskConflict, writeDocumentText } from '../lib/documentIO';
 import type { TauDocument } from '../types';
 
 interface AutoSaveOptions {
@@ -36,9 +36,22 @@ export function useAutoSave({
   const documentRef = useRef(document);
   documentRef.current = document;
   const errorReported = useRef(false);
+  // A guarded write that failed because the file changed on disk cannot
+  // succeed by retrying: pause until the path changes (Save As / reopen) so
+  // autosave does not hammer the same conflict on every keystroke.
+  const conflictBlocked = useRef(false);
 
+  // Reset during render rather than in an effect: the block belongs to a path,
+  // and an effect would leave one render of stale state.
+  const lastPath = useRef(path);
+  if (lastPath.current !== path) {
+    lastPath.current = path;
+    conflictBlocked.current = false;
+  }
+
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `document` is read through documentRef; the dependency restarts the debounce on every edit.
   useEffect(() => {
-    if (!enabled || !available || !path || !dirty || busy) return;
+    if (!enabled || !available || !path || !dirty || busy || conflictBlocked.current) return;
     const timer = window.setTimeout(() => {
       const contents = JSON.stringify(serializeDocument(documentRef.current), null, 2);
       void (async () => {
@@ -49,6 +62,7 @@ export function useAutoSave({
           }
           errorReported.current = false;
         } catch (error) {
+          if (isDiskConflict(error)) conflictBlocked.current = true;
           if (!errorReported.current) {
             errorReported.current = true;
             onError(String(error));

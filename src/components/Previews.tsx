@@ -1,5 +1,5 @@
-import { createElement, type ReactNode } from 'react';
 import katex from 'katex';
+import { createElement, type ReactNode } from 'react';
 
 const INLINE_PATTERN =
   /(\$[^$\n]+?\$|\\\([\s\S]+?\\\)|`[^`\n]+`|\*\*[^*\n]+\*\*|__[^_\n]+__|\*[^*\n]+\*|_[^_\n]+_)/g;
@@ -154,9 +154,7 @@ export function MarkdownPreview({ source }: { source: string }) {
     if (heading) {
       const level = Math.min(heading[1].length + 1, 6);
       const Tag = `h${level}` as 'h2' | 'h3' | 'h4' | 'h5' | 'h6';
-      blocks.push(
-        createElement(Tag, { key: key }, renderInline(heading[2], `heading-${key}`)),
-      );
+      blocks.push(createElement(Tag, { key: key }, renderInline(heading[2], `heading-${key}`)));
       key += 1;
       index += 1;
       continue;
@@ -225,9 +223,7 @@ export function MarkdownPreview({ source }: { source: string }) {
       paragraph.push(lines[index].trim());
       index += 1;
     }
-    blocks.push(
-      <p key={key}>{renderInline(paragraph.join(' '), `paragraph-${key}`)}</p>,
-    );
+    blocks.push(<p key={key}>{renderInline(paragraph.join(' '), `paragraph-${key}`)}</p>);
     key += 1;
   }
 

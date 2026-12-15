@@ -1,5 +1,5 @@
-import { useEffect } from 'react';
 import { X } from 'lucide-react';
+import { useEffect } from 'react';
 import type { NoticeTone } from '../types';
 
 export interface Toast {
@@ -61,10 +61,10 @@ export function ToastStack({
   onDismiss: (id: string) => void;
 }) {
   return (
-    <div className="toast-stack" aria-label="Notifications">
+    <section className="toast-stack" aria-label="Notifications">
       {toasts.map((toast) => (
         <ToastItem key={toast.id} toast={toast} onDismiss={onDismiss} />
       ))}
-    </div>
+    </section>
   );
 }

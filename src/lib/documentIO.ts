@@ -23,10 +23,7 @@ export function knownDocumentStamp(path: string): FileStamp | undefined {
 }
 
 /** Re-seed a path's fingerprint, e.g. when restoring a draft. */
-export function restoreDocumentStamp(
-  path: string,
-  stamp: FileStamp | null | undefined,
-): void {
+export function restoreDocumentStamp(path: string, stamp: FileStamp | null | undefined): void {
   rememberStamp(path, stamp);
 }
 

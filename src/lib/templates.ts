@@ -51,16 +51,14 @@ export const STARTER_TEMPLATES: readonly StarterTemplate[] = [
     title: 'SMT solver',
     description: 'Solve integer constraints with Z3.',
     kind: 'z3',
-    source:
-      '(declare-const x Int)\n(assert (> x 3))\n(assert (< x 6))\n(check-sat)\n(get-model)',
+    source: '(declare-const x Int)\n(assert (> x 3))\n(assert (< x 6))\n(check-sat)\n(get-model)',
   },
   {
     id: 'dafny',
     title: 'Verified method',
     description: 'Prove a method contract with Dafny.',
     kind: 'dafny',
-    source:
-      'method Inc(x: int) returns (y: int)\n  ensures y == x + 1\n{\n  y := x + 1;\n}',
+    source: 'method Inc(x: int) returns (y: int)\n  ensures y == x + 1\n{\n  y := x + 1;\n}',
   },
   {
     id: 'verilog',
