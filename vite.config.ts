@@ -13,10 +13,14 @@ export default defineConfig({
     rollupOptions: {
       output: {
         // Stable vendor chunks cache across app releases; three.js is already
-        // lazy-loaded with the 3D viewer.
-        manualChunks: {
-          react: ['react', 'react-dom'],
-          katex: ['katex'],
+        // lazy-loaded with the 3D viewer. Vite 8 (Rolldown) only accepts the
+        // function form.
+        manualChunks(id: string) {
+          if (id.includes('node_modules/react/') || id.includes('node_modules/react-dom/')) {
+            return 'react';
+          }
+          if (id.includes('node_modules/katex/')) return 'katex';
+          return undefined;
         },
       },
     },
