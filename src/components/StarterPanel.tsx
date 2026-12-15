@@ -1,16 +1,10 @@
 import { BookOpen, Command, FileUp, History, Plus } from 'lucide-react';
 import { baseName } from '../lib/document';
 import type { RecentDocument } from '../lib/recentDocs';
+import type { RuntimeBadge } from '../lib/runtimes';
 import type { StarterTemplate } from '../lib/templates';
 import { CellIcon } from './CellIcon';
 import type { SettingsTab } from './SettingsModal';
-
-/** One runtime's detection state, as shown in the starter panel. */
-export interface RuntimeBadge {
-  label: string;
-  available: boolean;
-  tab: SettingsTab;
-}
 
 interface StarterPanelProps {
   templates: readonly StarterTemplate[];

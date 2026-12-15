@@ -1,5 +1,13 @@
 import type { CellKind, RuntimeSettings } from '../types';
 
+/** One runtime's detection state, shown in the sidebar and starter panel. */
+export interface RuntimeBadge {
+  label: string;
+  available: boolean;
+  /** Settings tab opened when the badge is clicked. */
+  tab: CellKind | 'latex';
+}
+
 /** Settings keys that hold an executable for a runnable runtime. */
 export type RuntimeExecutableSetting =
   | 'sagePath'

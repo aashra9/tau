@@ -40,6 +40,7 @@ import { type CommandAction, CommandPalette } from './components/CommandPalette'
 import { ConfirmModal, type ConfirmOptions } from './components/ConfirmModal';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { NotebookSearch } from './components/NotebookSearch';
+import { NotebookSidebar } from './components/NotebookSidebar';
 import { DEFAULT_SETTINGS_TAB, SettingsModal, type SettingsTab } from './components/SettingsModal';
 import { ShortcutCheatSheet } from './components/ShortcutCheatSheet';
 import { StarterPanel } from './components/StarterPanel';
@@ -1976,9 +1977,9 @@ export default function App() {
     ...RUNTIMES.map((runtime) => ({
       label: runtime.label,
       available: tools[runtime.tool],
-      tab: runtime.kind as SettingsTab,
+      tab: runtime.kind,
     })),
-    { label: 'LaTeX', available: tools.pdflatex, tab: 'latex' as SettingsTab },
+    { label: 'LaTeX', available: tools.pdflatex, tab: 'latex' as const },
   ];
   const sessionRuntimes = useMemo(() => {
     const present = new Map<string, string>();
@@ -2365,222 +2366,34 @@ export default function App() {
 
   return (
     <div className="app" data-density={density} data-reading={readingMode ? 'on' : undefined}>
-      <aside
-        className={`sidebar${sidebarCollapsed ? ' collapsed' : ''}`}
-        aria-label="Workspace"
-        style={sidebarCollapsed ? undefined : { width: sidebarWidth, flexBasis: sidebarWidth }}
-      >
-        <div className="sidebar-top">
-          <div className="brand">
-            <div className="brandmark">τ</div>
-            {!sidebarCollapsed && (
-              <div className="brand-text">
-                <b>Tau</b>
-                <small>MATHEMATICAL WORKSPACE</small>
-              </div>
-            )}
-          </div>
-          <button
-            type="button"
-            className="icon-only sidebar-collapse"
-            onClick={() => setSidebarCollapsed((value) => !value)}
-            title={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
-            aria-label={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
-            aria-pressed={sidebarCollapsed}
-          >
-            {sidebarCollapsed ? <PanelLeftOpen size={14} /> : <PanelLeftClose size={14} />}
-          </button>
-        </div>
-
-        <button
-          type="button"
-          className="add-cell-trigger"
-          onClick={() => addCell()}
-          title="Add a text cell"
-          aria-label="Add a cell"
-        >
-          <Plus size={15} /> {!sidebarCollapsed && 'Add cell'}
-        </button>
-
-        <section className="side-section">
-          {!sidebarCollapsed && <span className="side-label">RUNTIMES</span>}
-          <div className="runtime-list" role="group" aria-label="Local runtimes">
-            {runtimes.map(({ label, available, tab }) => (
-              <button
-                key={label}
-                type="button"
-                className={`runtime-row ${available ? 'on' : ''}`}
-                title={`${label} ${available ? 'detected' : 'not detected'} · open settings`}
-                aria-label={`${label} ${available ? 'detected' : 'not detected'}`}
-                onClick={() => openSettings(tab)}
-              >
-                <i className={available ? 'dot green' : 'dot'} />
-                {!sidebarCollapsed && (
-                  <>
-                    <span>{label}</span>
-                    <small>{available ? 'ready' : 'missing'}</small>
-                  </>
-                )}
-              </button>
-            ))}
-          </div>
-        </section>
-
-        {!sidebarCollapsed && (
-          <section className="side-section">
-            <span className="side-label">OUTLINE</span>
-            <div className="outline-filter">
-              <Search size={11} />
-              <input
-                value={outlineFilter}
-                onChange={(event) => setOutlineFilter(event.target.value)}
-                placeholder="Filter cells…"
-                aria-label="Filter outline"
-                spellCheck={false}
-              />
-            </div>
-            <div className="outline-list">
-              {outlineCells.map(({ cell, index }) => {
-                const mark = cellRunMark(cell, runSources[cell.id], busyCells.has(cell.id));
-                return (
-                  <button
-                    key={cell.id}
-                    type="button"
-                    className={`outline-entry kind-${cell.kind}${activeCellId === cell.id ? ' active' : ''}`}
-                    title={cell.source.split('\n')[0]}
-                    onClick={() => goToCell(cell.id)}
-                  >
-                    <span className={`kind-icon ${cell.kind}`}>
-                      <CellIcon kind={cell.kind} size={12} />
-                    </span>
-                    <span className="outline-label">
-                      {cell.source.trim().split('\n')[0] || CELL_LABELS[cell.kind]}
-                    </span>
-                    {mark !== 'idle' && (
-                      <i className={`outline-state ${mark}`} title={runMarkLabel(mark)} />
-                    )}
-                    <small>#{index + 1}</small>
-                  </button>
-                );
-              })}
-              {outlineCells.length === 0 && (
-                <p className="outline-empty">No cells match “{outlineFilter}”.</p>
-              )}
-            </div>
-          </section>
-        )}
-
-        <section className="side-section">
-          {!sidebarCollapsed && <span className="side-label">VIEW</span>}
-          <div className="side-actions">
-            <button
-              type="button"
-              onClick={() => setReadingMode((value) => !value)}
-              title="Toggle reading mode"
-              aria-label="Toggle reading mode"
-              aria-pressed={readingMode}
-            >
-              <BookOpen size={14} />
-              {!sidebarCollapsed && (
-                <span>{readingMode ? 'Exit reading mode' : 'Reading mode'}</span>
-              )}
-            </button>
-            <button
-              type="button"
-              onClick={() =>
-                setDensity((value) => (value === 'compact' ? 'comfortable' : 'compact'))
-              }
-              title="Toggle cell spacing"
-              aria-label="Toggle cell spacing"
-              aria-pressed={density === 'comfortable'}
-            >
-              <Rows3 size={14} />
-              {!sidebarCollapsed && (
-                <span>{density === 'compact' ? 'Comfortable spacing' : 'Compact spacing'}</span>
-              )}
-            </button>
-          </div>
-        </section>
-
-        <section className="side-section">
-          {!sidebarCollapsed && <span className="side-label">WORKSPACE</span>}
-          <div className="side-actions">
-            <button
-              type="button"
-              onClick={() => void newDocument()}
-              title="New notebook"
-              aria-label="New notebook"
-            >
-              <FilePlus2 size={14} />
-              {!sidebarCollapsed && <span>New notebook</span>}
-            </button>
-            <button
-              type="button"
-              onClick={() => setTheme(nextTheme)}
-              title={`Switch to ${nextTheme} mode`}
-              aria-label={`Switch to ${nextTheme} mode`}
-            >
-              {theme === 'dark' ? <Sun size={14} /> : <Moon size={14} />}
-              {!sidebarCollapsed && <span>{theme === 'dark' ? 'Light mode' : 'Dark mode'}</span>}
-            </button>
-            <button
-              type="button"
-              onClick={() => openSettings()}
-              title="Runtime settings"
-              aria-label="Runtime settings"
-            >
-              <Settings2 size={14} />
-              {!sidebarCollapsed && <span>Runtime settings</span>}
-            </button>
-            <button
-              type="button"
-              onClick={() => void checkForUpdates()}
-              title="Check for updates"
-              aria-label="Check for updates"
-            >
-              <RefreshCw size={14} />
-              {!sidebarCollapsed && <span>Check for updates</span>}
-            </button>
-          </div>
-        </section>
-
-        <div className="side-spacer" />
-
-        {!sidebarCollapsed && (
-          <>
-            <button
-              type="button"
-              className="shortcut-hint shortcut-trigger"
-              onClick={() => setShowShortcuts(true)}
-              title="Show all keyboard shortcuts"
-            >
-              <kbd>⌘K</kbd> commands · <kbd>⌘F</kbd> find
-              <br />
-              <kbd>⌘S</kbd> save · <kbd>⌘O</kbd> open
-              <br />
-              <kbd>⇧↵</kbd> run or compile
-              <br />
-              <kbd>⌘Z</kbd> undo · <kbd>⇧⌘Z</kbd> redo
-              <br />
-              <kbd>⌥⌘↑↓</kbd> move cell
-              <br />
-              <kbd>⌥⌘J/K</kbd> next / previous cell
-              <br />
-              Drag <b>⠿</b> to reorder cells
-              <br />
-              <kbd>?</kbd> all shortcuts
-            </button>
-            <span className="side-version">TAU {APP_VERSION} · LOCAL-FIRST</span>
-            <div
-              className="sidebar-resizer"
-              role="separator"
-              aria-orientation="vertical"
-              aria-label="Resize sidebar"
-              onPointerDown={startSidebarResize}
-            />
-          </>
-        )}
-      </aside>
+      <NotebookSidebar
+        collapsed={sidebarCollapsed}
+        width={sidebarWidth}
+        onToggleCollapsed={() => setSidebarCollapsed((value) => !value)}
+        onResizeStart={startSidebarResize}
+        onAddCell={() => addCell()}
+        runtimes={runtimes}
+        onOpenSettings={(tab) => openSettings(tab)}
+        outlineFilter={outlineFilter}
+        onOutlineFilterChange={setOutlineFilter}
+        outlineCells={outlineCells}
+        activeCellId={activeCellId}
+        runSources={runSources}
+        busyCells={busyCells}
+        onGoToCell={goToCell}
+        readingMode={readingMode}
+        onToggleReadingMode={() => setReadingMode((value) => !value)}
+        density={density}
+        onToggleDensity={() =>
+          setDensity((value) => (value === 'compact' ? 'comfortable' : 'compact'))
+        }
+        onNewDocument={() => void newDocument()}
+        theme={theme}
+        nextTheme={nextTheme}
+        onSetTheme={setTheme}
+        onCheckForUpdates={() => void checkForUpdates()}
+        onShowShortcuts={() => setShowShortcuts(true)}
+      />
 
       <div className="app-main">
         <input
