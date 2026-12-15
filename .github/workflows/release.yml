@@ -55,17 +55,42 @@ jobs:
       contents: write
     steps:
       - uses: actions/checkout@v4
-      - name: Checksum the uploaded release assets
+      - name: Attach the updater manifest and checksums
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           mkdir -p artifacts
           gh release download "$GITHUB_REF_NAME" --dir artifacts \
-            --pattern '*.dmg' --pattern '*.app.tar.gz'
+            --pattern '*.dmg' --pattern '*.app.tar.gz' --pattern '*.app.tar.gz.sig'
+
+          # latest.json is what the in-app updater fetches from
+          # releases/latest/download/latest.json. tauri-action does not always
+          # attach it, so build it here from the signed updater archive.
+          if ! ls artifacts/*.app.tar.gz.sig >/dev/null 2>&1; then
+            echo "::error::No updater signature found. Set TAURI_SIGNING_PRIVATE_KEY so latest.json can be built."
+            exit 1
+          fi
+          archive=$(basename "$(ls artifacts/*.app.tar.gz | head -n 1)")
+          signature=$(cat "artifacts/${archive}.sig")
+          url="https://github.com/${GITHUB_REPOSITORY}/releases/download/${GITHUB_REF_NAME}/${archive}"
+          version="${GITHUB_REF_NAME#v}"
+          jq -n \
+            --arg version "$version" \
+            --arg signature "$signature" \
+            --arg url "$url" \
+            --arg published "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+            '{version: $version, notes: "See the release notes on GitHub.",
+              pub_date: $published,
+              platforms: {
+                "darwin-aarch64": {signature: $signature, url: $url},
+                "darwin-x86_64": {signature: $signature, url: $url}
+              }}' > latest.json
+
           cd artifacts
           find . -type f \( -name '*.dmg' -o -name '*.app.tar.gz' \) -print0 \
             | sort -z \
             | xargs -0 -r sha256sum > ../SHA256SUMS.txt
           cd ..
+          sha256sum latest.json >> SHA256SUMS.txt
           test -s SHA256SUMS.txt
-          gh release upload "$GITHUB_REF_NAME" SHA256SUMS.txt --clobber
+          gh release upload "$GITHUB_REF_NAME" latest.json SHA256SUMS.txt --clobber

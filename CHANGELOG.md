@@ -9,6 +9,7 @@ Hardening, refactoring, and tooling:
 - Removed kernel-startup stalls caused by the global session lock, made cancellation race-free, isolated child process groups, bounded version probes and driver buffers, and hardened LSP framing.
 - Split the Rust backend into modules (process, kernels, commands, documents, tools, tests) and extracted CellDisplays, StatusBar, StarterPanel, useStreamOutput, and useNotebookHistory on the frontend.
 - Added Biome linting and formatting, clippy and frontend-build checks in CI, Dependabot, SECURITY.md, CONTRIBUTING.md, and a proprietary LICENSE.
+- Release workflow now generates and attaches `latest.json`, so in-app updates resolve, and includes it in `SHA256SUMS.txt`.
 - Expanded test coverage (ANSI parsing, drafts, autosave conflicts, previews, app flows, kernel reuse).
 
 ## 1.2.2
