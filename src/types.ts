@@ -34,6 +34,8 @@ export interface Cell {
   status?: CellStatus;
   elapsedMs?: number;
   layout?: CellLayout;
+  /** Which pane the block shows: source (input) or result (output/preview). */
+  view?: 'input' | 'output';
   /** True when an output was restored from disk rather than produced this session. */
   fromPreviousSession?: boolean;
 }

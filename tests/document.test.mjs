@@ -195,3 +195,24 @@ test('filenames are slugged and extensions are only added when missing', () => {
   assert.equal(ensureExtension('/notes/report.md', 'tau'), '/notes/report.md.tau');
   assert.equal(ensureExtension('/notes/my.folder/algebra', 'md'), '/notes/my.folder/algebra.md');
 });
+
+test('a cell view preference round-trips and invalid values are dropped', () => {
+  const doc = parseDocument(
+    JSON.stringify({
+      format: 'tau',
+      version: 1,
+      title: 'views',
+      cells: [
+        { id: 'a', kind: 'markdown', source: 'x', view: 'input' },
+        { id: 'b', kind: 'sage', source: 'y', view: 'output' },
+        { id: 'c', kind: 'sage', source: 'z', view: 'sideways' },
+      ],
+    }),
+  );
+  assert.equal(doc.cells[0].view, 'input');
+  assert.equal(doc.cells[1].view, 'output');
+  assert.equal(doc.cells[2].view, undefined);
+  const saved = serializeDocument(doc);
+  assert.equal(saved.cells[0].view, 'input');
+  assert.equal(saved.cells[1].view, 'output');
+});

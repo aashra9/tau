@@ -153,7 +153,7 @@ A `.tau` file is UTF-8 JSON:
   "cells": [
     {"id": "c1", "kind": "markdown", "source": "# Notes"},
     {"id": "c2", "kind": "latex", "source": "\\[x^2+y^2=z^2\\]"},
-    {"id": "c3", "kind": "sage", "source": "print(2+2)"},
+    {"id": "c3", "kind": "sage", "source": "print(2+2)", "view": "output"},
     {"id": "c4", "kind": "python", "source": "print(sum(range(10)))"},
     {"id": "c5", "kind": "macaulay2", "source": "R = QQ[x,y]\nI = ideal(x^2 - y, y^3)"},
     {"id": "c6", "kind": "polymake", "source": "$c = cube(3);\nprint $c->F_VECTOR;"},
@@ -166,7 +166,7 @@ A `.tau` file is UTF-8 JSON:
 }
 ```
 
-When opening a file, Tau repairs recoverable issues (missing titles/ids, unknown cell kinds) and rejects files that are not Tau documents. Transient run status is not written back on save.
+When opening a file, Tau repairs recoverable issues (missing titles/ids, unknown cell kinds) and rejects files that are not Tau documents. Transient run status is not written back on save. A cell's optional `view` (`"input"` or `"output"`) remembers which pane it was showing; it is a display preference, so changing it never marks the notebook as unsaved by itself.
 
 ## Current MVP limitations
 

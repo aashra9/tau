@@ -13,9 +13,7 @@ import {
   FileDown,
   FilePlus2,
   FileUp,
-  History,
   Keyboard,
-  Loader2,
   Moon,
   PanelLeftClose,
   PanelLeftOpen,
@@ -85,13 +83,7 @@ import {
   removeRecentDocument,
   saveRecentDocuments,
 } from './lib/recentDocs';
-import {
-  cellRunMark,
-  changedCellIds,
-  isRunnableCell,
-  runMarkLabel,
-  staleCellIds,
-} from './lib/runState';
+import { cellRunMark, changedCellIds, isRunnableCell, staleCellIds } from './lib/runState';
 import { RUNTIMES, runtimeFor } from './lib/runtimes';
 import { mergeScriptSources, remapScriptOutput } from './lib/scriptContext';
 import { buildSearchMatches, type SearchMatch } from './lib/search';
@@ -193,6 +185,7 @@ export default function App() {
     loadPreference(STORAGE_KEYS.firstRunHint, false),
   );
   const [activeCellId, setActiveCellId] = useState<string | null>(null);
+  const [editingCellId, setEditingCellId] = useState<string | null>(null);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(() =>
     loadPreference(STORAGE_KEYS.sidebarCollapsed, false),
   );
@@ -271,6 +264,18 @@ export default function App() {
       docRef.current = next;
       return next;
     });
+  }, []);
+
+  /** Persisted pane choice; a display preference, so it never dirties the notebook. */
+  const changeCellView = useCallback(
+    (id: string, view: 'input' | 'output') => {
+      patchCell(id, { view });
+    },
+    [patchCell],
+  );
+
+  const changeCellEditing = useCallback((id: string, editing: boolean) => {
+    setEditingCellId((current) => (editing ? id : current === id ? null : current));
   }, []);
 
   // One listener for every run: registering a listener per run meant each
@@ -1271,6 +1276,7 @@ export default function App() {
     setPendingDraft(null);
     resetHistory();
     setActiveCellId(null);
+    setEditingCellId(null);
     focusedCellRef.current = null;
     setDraggingId(null);
     setSearchOpen(false);
@@ -1479,6 +1485,7 @@ export default function App() {
         cells.splice(position, 0, cell);
         return { ...previous, cells };
       });
+      setEditingCellId(cell.id);
       window.requestAnimationFrame(() => editorsRef.current.get(cell.id)?.focus());
     },
     [commitDoc, defaultCellLayout],
@@ -1525,6 +1532,7 @@ export default function App() {
         cells: previous.cells.filter((cell) => cell.id !== id),
       }));
       if (focusedCellRef.current === id) focusedCellRef.current = null;
+      setEditingCellId((current) => (current === id ? null : current));
       pushToast({
         message: 'Cell deleted',
         tone: 'info',
@@ -1794,19 +1802,23 @@ export default function App() {
       });
       setActiveCellId(match.cellId);
       if (match.field === 'source') {
-        const editor = editorsRef.current.get(match.cellId);
-        if (editor) {
+        // The source pane may be hidden behind the rendered view; reveal it.
+        patchCell(match.cellId, { view: 'input' });
+        setEditingCellId(match.cellId);
+        window.requestAnimationFrame(() => {
+          const editor = editorsRef.current.get(match.cellId);
+          if (!editor) return;
           editor.focus();
           editor.setSelectionRange(
             match.index,
             match.index + Math.max(searchQuery.trim().length, 1),
           );
-        }
+        });
       }
       setSearchFlashId(match.cellId);
       window.setTimeout(() => setSearchFlashId(null), 1600);
     },
-    [searchQuery],
+    [patchCell, searchQuery],
   );
 
   const stepSearch = useCallback(
@@ -2629,6 +2641,9 @@ export default function App() {
                     active={activeCellId === cell.id}
                     readingMode={readingMode}
                     trusted={trusted}
+                    editing={editingCellId === cell.id}
+                    onEditingChange={changeCellEditing}
+                    onViewChange={changeCellView}
                     collapsed={collapsedCells.includes(cell.id)}
                     canRunFromHere={runnableFromHere[index] ?? false}
                     canRunAbove={runnableAbove[index] ?? false}

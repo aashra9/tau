@@ -118,7 +118,15 @@ describe('settings', () => {
 describe('cell displays', () => {
   const noop = vi.fn();
 
-  function renderCell(cell: Cell, options: { trusted?: boolean } = {}) {
+  function renderCell(
+    cell: Cell,
+    options: {
+      trusted?: boolean;
+      readingMode?: boolean;
+      onViewChange?: (id: string, view: 'input' | 'output') => void;
+      onEditingChange?: (id: string, editing: boolean) => void;
+    } = {},
+  ) {
     return render(
       <CellCard
         cell={cell}
@@ -128,8 +136,11 @@ describe('cell displays', () => {
         runMark="ok"
         dragging={false}
         active={false}
-        readingMode={false}
+        readingMode={options.readingMode ?? false}
         trusted={options.trusted ?? true}
+        editing={false}
+        onEditingChange={options.onEditingChange ?? noop}
+        onViewChange={options.onViewChange ?? noop}
         collapsed={false}
         canRunFromHere={false}
         canRunAbove={false}
@@ -241,6 +252,36 @@ describe('cell displays', () => {
     expect(document.querySelector('.output-scene')).toBeTruthy();
     // jsdom has no WebGL; the viewer falls back to an explanatory message.
     expect(await screen.findByText(/needs WebGL/)).toBeTruthy();
+  });
+
+  describe('cell panes', () => {
+    it('renders prose as a preview by default and reveals the editor on double-click', () => {
+      const onViewChange = vi.fn();
+      const onEditingChange = vi.fn();
+      renderCell(
+        { id: 'p', kind: 'markdown', source: '# Rendered heading' },
+        { onViewChange, onEditingChange },
+      );
+      expect(document.querySelector('.preview-card')).toBeTruthy();
+      expect(screen.queryByRole('textbox')).toBeNull();
+
+      fireEvent.doubleClick(document.querySelector('.preview-card') as Element);
+      expect(onViewChange).toHaveBeenCalledWith('p', 'input');
+      expect(onEditingChange).toHaveBeenCalledWith('p', true);
+    });
+
+    it('shows the editor and the pane toggle when the stored view is input', () => {
+      renderCell({ id: 'p', kind: 'markdown', source: 'text', view: 'input' });
+      expect(screen.getByRole('textbox')).toBeTruthy();
+      expect(screen.getByRole('button', { name: 'Input' })).toBeTruthy();
+      expect(screen.getByRole('button', { name: 'Output' })).toBeTruthy();
+    });
+
+    it('keeps prose rendered in reading mode', () => {
+      renderCell({ id: 'p', kind: 'markdown', source: '# Heading' }, { readingMode: true });
+      expect(document.querySelector('.preview-card')).toBeTruthy();
+      expect(screen.queryByRole('textbox')).toBeNull();
+    });
   });
 });
 

@@ -219,6 +219,7 @@ export function parseDocument(text: string): TauDocument {
       ...(cell.layout === 'stacked' || cell.layout === 'side-by-side'
         ? { layout: cell.layout }
         : {}),
+      ...(cell.view === 'input' || cell.view === 'output' ? { view: cell.view } : {}),
     };
   });
 

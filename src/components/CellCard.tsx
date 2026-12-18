@@ -10,8 +10,6 @@ import {
   ClipboardCopy,
   Columns2,
   CopyPlus,
-  Eye,
-  EyeOff,
   FileDown,
   GripVertical,
   Loader2,
@@ -77,6 +75,10 @@ interface CellCardProps {
   readingMode: boolean;
   /** Untrusted notebooks must not execute saved rich HTML output. */
   trusted: boolean;
+  /** The block is in an editing session (toggle visible, header pinned). */
+  editing: boolean;
+  onEditingChange: (id: string, editing: boolean) => void;
+  onViewChange: (id: string, view: 'input' | 'output') => void;
   collapsed: boolean;
   canRunFromHere: boolean;
   canRunAbove: boolean;
@@ -133,6 +135,9 @@ function CellCardComponent({
   active,
   readingMode,
   trusted,
+  editing,
+  onEditingChange,
+  onViewChange,
   collapsed,
   canRunFromHere,
   canRunAbove,
@@ -160,9 +165,9 @@ function CellCardComponent({
   registerEditor,
   registerCard,
 }: CellCardProps) {
-  const [showInput, setShowInput] = useState(true);
-  const [showOutput, setShowOutput] = useState(true);
   const [liveElapsed, setLiveElapsed] = useState(0);
+  const [headerIdle, setHeaderIdle] = useState(false);
+  const idleTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
     if (!busy) return;
@@ -196,7 +201,12 @@ function CellCardComponent({
   const previewable = cell.kind === 'markdown' || cell.kind === 'latex';
   const awaitingOutput =
     (executable || cell.kind === 'latex') && cell.output === undefined && !busy;
-  const editorVisible = showInput && !readingMode && !collapsed;
+  // One pane at a time: `input` is the source editor, `output` is the result
+  // (or the rendered preview for prose). The choice is persisted per block.
+  const hasOutputPane = cell.output !== undefined || previewable;
+  const view = cell.view ?? (hasOutputPane ? 'output' : 'input');
+  const editorVisible = !readingMode && !collapsed && view === 'input';
+  const outputVisible = !collapsed && (readingMode || view === 'output') && hasOutputPane;
   const splitEligible = previewable && editorVisible && cell.layout !== 'stacked';
   const layoutIsSideBySide =
     cell.layout === 'side-by-side' ||
@@ -284,6 +294,56 @@ function CellCardComponent({
     savePreference(STORAGE_KEYS.outputWrap, wrapOutput);
   }, [wrapOutput]);
 
+  /** Reveal the source editor and pin the header for an editing session. */
+  const beginEditing = () => {
+    if (readingMode || collapsed) return;
+    onEditingChange(cell.id, true);
+    onViewChange(cell.id, 'input');
+    window.requestAnimationFrame(() => editorRef.current?.focus());
+  };
+
+  /** Leave the editing session and return to the rendered pane if there is one. */
+  const endEditing = () => {
+    onEditingChange(cell.id, false);
+    if (hasOutputPane) onViewChange(cell.id, 'output');
+  };
+
+  // Clicking outside the block ends the editing session, so the toggle is not
+  // left behind on a block the user moved on from.
+  useEffect(() => {
+    if (!editing) return;
+    const onPointerDown = (event: PointerEvent) => {
+      if (cardRef.current?.contains(event.target as Node)) return;
+      onEditingChange(cell.id, false);
+      if (cell.output !== undefined || previewable) onViewChange(cell.id, 'output');
+    };
+    document.addEventListener('pointerdown', onPointerDown);
+    return () => document.removeEventListener('pointerdown', onPointerDown);
+  }, [cell.id, cell.output, editing, onEditingChange, onViewChange, previewable]);
+
+  // The header slides away after a few idle seconds and returns on activity.
+  const revealHeader = useCallback(() => {
+    setHeaderIdle(false);
+    if (idleTimerRef.current !== null) window.clearTimeout(idleTimerRef.current);
+    idleTimerRef.current = window.setTimeout(() => setHeaderIdle(true), 3000);
+  }, []);
+  useEffect(() => {
+    revealHeader();
+    return () => {
+      if (idleTimerRef.current !== null) window.clearTimeout(idleTimerRef.current);
+    };
+  }, [revealHeader]);
+
+  // A finished run reveals its result, unless the user is still editing.
+  const previousBusy = useRef(busy);
+  useEffect(() => {
+    const finished = previousBusy.current && !busy;
+    previousBusy.current = busy;
+    if (finished && !editing && (cell.output !== undefined || previewable)) {
+      onViewChange(cell.id, 'output');
+    }
+  }, [busy, cell.id, cell.output, editing, onViewChange, previewable]);
+
   const applyEdit = (edit: EditorEdit | null): boolean => {
     if (!edit) return false;
     if (edit.value !== cell.source) onSourceChange(cell.id, edit.value);
@@ -320,9 +380,12 @@ function CellCardComponent({
       end: editor.selectionEnd,
     };
 
-    // Tab is captured for indentation, so Escape releases the editor.
+    // Tab is captured for indentation, so Escape releases the editor and
+    // returns to the rendered pane when there is one.
     if (event.key === 'Escape') {
       editor.blur();
+      onEditingChange(cell.id, false);
+      if (hasOutputPane) onViewChange(cell.id, 'output');
       return;
     }
 
@@ -511,8 +574,9 @@ function CellCardComponent({
       editor.scrollTop = Math.max(0, (line - 3) * lineHeight);
     };
 
-    if (!showInput) {
-      setShowInput(true);
+    if (view !== 'input') {
+      onViewChange(cell.id, 'input');
+      onEditingChange(cell.id, true);
       window.setTimeout(focus, 30);
     } else {
       window.requestAnimationFrame(focus);
@@ -585,10 +649,14 @@ function CellCardComponent({
         dropPosition ? ` drop-${dropPosition}` : ''
       }${active ? ' active' : ''}${collapsed ? ' collapsed' : ''}${
         splitEligible ? ' split' : ''
-      }${cell.layout === 'side-by-side' ? ' layout-side' : ''}${holding ? ' holding' : ''}`}
+      }${cell.layout === 'side-by-side' ? ' layout-side' : ''}${holding ? ' holding' : ''}${
+        headerIdle && !editing && !menuOpen && !kindMenuOpen ? ' header-idle' : ''
+      }`}
       data-cell-id={cell.id}
       aria-label={`${CELL_LABELS[cell.kind]} cell ${index + 1}`}
       onPointerDown={() => onFocusCell(cell.id)}
+      onPointerMove={revealHeader}
+      onFocus={revealHeader}
       onDragOver={handleDragOver}
       onDragLeave={handleDragLeave}
       onDrop={handleDrop}
@@ -764,16 +832,25 @@ function CellCardComponent({
             </button>
           )}
 
-          <button
-            type="button"
-            className="visibility-toggle icon-only"
-            title={showInput ? 'Hide cell source' : 'Show cell source'}
-            aria-label={showInput ? 'Hide cell source' : 'Show cell source'}
-            aria-pressed={!showInput}
-            onClick={() => setShowInput((visible) => !visible)}
-          >
-            {showInput ? <EyeOff size={13} /> : <Eye size={13} />}
-          </button>
+          {(previewable || executable) && (editing || view === 'input') && (
+            <div className="view-toggle" role="group" aria-label="Preview pane">
+              <button
+                type="button"
+                aria-pressed={view === 'input'}
+                onClick={() => onViewChange(cell.id, 'input')}
+              >
+                Input
+              </button>
+              <button
+                type="button"
+                aria-pressed={view === 'output'}
+                disabled={!hasOutputPane}
+                onClick={() => onViewChange(cell.id, 'output')}
+              >
+                Output
+              </button>
+            </div>
+          )}
 
           <button
             type="button"
@@ -788,13 +865,13 @@ function CellCardComponent({
           {cell.output !== undefined && (
             <button
               type="button"
-              className={`output-chip${showOutput ? ' on' : ''}`}
-              onClick={() => setShowOutput((visible) => !visible)}
-              aria-pressed={showOutput}
-              title={showOutput ? 'Hide output' : 'Show output'}
+              className={`output-chip${view === 'output' ? ' on' : ''}`}
+              onClick={() => onViewChange(cell.id, view === 'output' ? 'input' : 'output')}
+              aria-pressed={view === 'output'}
+              title={view === 'output' ? 'Show input' : 'Show output'}
             >
               <Terminal size={12} /> OUTPUT <i className={`dot ${statusDot}`} />
-              {showOutput ? <ChevronUp size={12} /> : <ChevronDown size={12} />}
+              {view === 'output' ? <ChevronUp size={12} /> : <ChevronDown size={12} />}
             </button>
           )}
 
@@ -984,6 +1061,11 @@ function CellCardComponent({
               <div className="cell-footer">
                 <span>{lineCount} lines</span>
                 <span className="cell-footer-meta">
+                  {editing && (
+                    <button type="button" className="footer-done" onClick={endEditing}>
+                      Done
+                    </button>
+                  )}
                   {awaitingOutput && (
                     <span className="footer-hint">
                       {cell.kind === 'latex' ? 'Compile' : 'Run'} to see output
@@ -995,8 +1077,9 @@ function CellCardComponent({
             </>
           )}
 
-          {previewable && (
-            <div className="preview-card nested">
+          {outputVisible && previewable && (
+            // biome-ignore lint/a11y/noStaticElementInteractions: double-click is a pointer shortcut; the header toggle is the keyboard path.
+            <div className="preview-card nested" onDoubleClick={beginEditing}>
               <div className={`preview-content ${cell.kind}`}>
                 {cell.kind === 'latex' ? (
                   <LatexPreview source={cell.source} />
@@ -1007,8 +1090,9 @@ function CellCardComponent({
             </div>
           )}
 
-          {cell.output !== undefined && showOutput && (
-            <div className="output-card nested">
+          {cell.output !== undefined && outputVisible && (
+            // biome-ignore lint/a11y/noStaticElementInteractions: double-click is a pointer shortcut; the header toggle is the keyboard path.
+            <div className="output-card nested" onDoubleClick={beginEditing}>
               <div className="output-tools">
                 {cell.fromPreviousSession && (
                   <span

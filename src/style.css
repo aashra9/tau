@@ -3959,3 +3959,77 @@ body.is-holding * {
     color: #111;
   }
 }
+
+/* ── Document flow and auto-hiding block header ─────────────────────────── */
+
+/* Blocks read as one continuous document rather than a stack of cards. */
+.notebook .cell-card.notebook-cell {
+  background: transparent;
+  border-color: transparent;
+  border-radius: 0;
+}
+.notebook .cell-card.notebook-cell:hover {
+  border-color: transparent;
+}
+.notebook .cell-card.notebook-cell .cell-toolbar {
+  background: transparent;
+  border-bottom-color: transparent;
+}
+
+/* The header slides away after a few idle seconds and returns on activity.
+   Hidden means non-interactive, but keyboard focus still reveals it. */
+.cell-toolbar {
+  transition:
+    opacity 180ms ease,
+    transform 180ms ease;
+}
+.cell-card.header-idle .cell-toolbar {
+  opacity: 0;
+  transform: translateY(-8px);
+  pointer-events: none;
+}
+.cell-card.header-idle:focus-within .cell-toolbar {
+  opacity: 1;
+  transform: none;
+  pointer-events: auto;
+}
+
+/* Input/Output segmented control, shown during an editing session. */
+.view-toggle {
+  display: inline-flex;
+  border: 1px solid var(--border-button);
+  border-radius: 999px;
+  overflow: hidden;
+}
+.view-toggle button {
+  border: none;
+  background: transparent;
+  padding: 1px 8px;
+  font-size: 11px;
+  line-height: 18px;
+  color: inherit;
+  cursor: pointer;
+}
+.view-toggle button[aria-pressed='true'] {
+  background: var(--accent);
+  color: #fff;
+}
+.view-toggle button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.footer-done {
+  border: 1px solid var(--border-button);
+  border-radius: 999px;
+  background: transparent;
+  padding: 0 10px;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cell-toolbar {
+    transition: none;
+  }
+}
