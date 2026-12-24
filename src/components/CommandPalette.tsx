@@ -212,10 +212,10 @@ export function CommandPalette({ actions, onClose }: CommandPaletteProps) {
           aria-label="Commands"
         >
           {flatActions.length === 0 && <p className="command-empty">No matching commands.</p>}
-          {entries.map((entry) => {
+          {entries.map((entry, entryIndex) => {
             if ('header' in entry) {
               return (
-                <div className="command-section" key={`header-${entry.header}`}>
+                <div className="command-section" key={`header-${entry.header}-${entryIndex}`}>
                   {entry.header}
                 </div>
               );

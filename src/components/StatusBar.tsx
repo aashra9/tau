@@ -16,6 +16,7 @@ interface StatusBarProps {
   hasCodeCells: boolean;
   autoSave: boolean;
   filePath: string;
+  runProgress?: { current: number; total: number; label: string } | null;
   onRunChanged: () => void;
   onGoToCell: (id: string) => void;
   onRestartSession: () => void;
@@ -33,6 +34,7 @@ export function StatusBar({
   hasCodeCells,
   autoSave,
   filePath,
+  runProgress,
   onRunChanged,
   onGoToCell,
   onRestartSession,
@@ -40,9 +42,9 @@ export function StatusBar({
   const tone = notice.tone;
   return (
     <div className="statusbar">
-      <span className={`notice ${tone}`} role="status" aria-live="polite">
+      <span className={`notice ${tone}`} role="status" aria-live="polite" title={notice.message}>
         <i className={tone === 'error' ? 'dot red' : tone === 'success' ? 'dot green' : 'dot'} />
-        {notice.message}
+        <span className="notice-text">{notice.message}</span>
       </span>
       <span className="status-meta">
         {changedCount > 0 && busyCount === 0 && (
@@ -72,7 +74,10 @@ export function StatusBar({
             onClick={() => firstBusyCellId && onGoToCell(firstBusyCellId)}
             title="Jump to a running cell"
           >
-            <Loader2 size={10} className="spin" /> Running {busyCount}…
+            <Loader2 size={10} className="spin" />{' '}
+            {runProgress
+              ? `Running ${runProgress.current} of ${runProgress.total} · ${runProgress.label}`
+              : `Running ${busyCount}…`}
           </button>
         ) : (
           <span>
@@ -101,7 +106,7 @@ export function StatusBar({
             <i className="dot green" /> Autosave
           </span>
         )}
-        <span>TAU {APP_VERSION} · OFFLINE-FIRST</span>
+        <span className="status-brand">TAU {APP_VERSION}</span>
       </span>
     </div>
   );

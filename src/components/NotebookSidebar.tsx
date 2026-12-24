@@ -1,6 +1,9 @@
 import {
   BookOpen,
+  ChevronDown,
+  ChevronRight,
   FilePlus2,
+  History,
   Moon,
   PanelLeftClose,
   PanelLeftOpen,
@@ -11,13 +14,13 @@ import {
   Settings2,
   Sun,
 } from 'lucide-react';
-import type { PointerEvent as ReactPointerEvent } from 'react';
-import { CELL_LABELS } from '../lib/document';
+import { type PointerEvent as ReactPointerEvent, useEffect, useRef, useState } from 'react';
+import { baseName, CELL_KINDS, CELL_LABELS } from '../lib/document';
+import type { RecentDocument } from '../lib/recentDocs';
 import { cellRunMark, runMarkLabel } from '../lib/runState';
 import type { RuntimeBadge } from '../lib/runtimes';
-import type { Theme } from '../lib/theme';
-import { APP_VERSION } from '../lib/version';
-import type { Cell } from '../types';
+import type { Theme, ThemePreference } from '../lib/theme';
+import type { Cell, CellKind } from '../types';
 import { CellIcon } from './CellIcon';
 import type { SettingsTab } from './SettingsModal';
 
@@ -33,7 +36,11 @@ interface NotebookSidebarProps {
   onToggleCollapsed: () => void;
   onResizeStart: (event: ReactPointerEvent<HTMLDivElement>) => void;
   onAddCell: () => void;
+  onAddCellOfKind: (kind: CellKind) => void;
+  lastCellKind: CellKind;
   runtimes: RuntimeBadge[];
+  runtimesCollapsed: boolean;
+  onToggleRuntimesCollapsed: () => void;
   onOpenSettings: (tab?: SettingsTab) => void;
   outlineFilter: string;
   onOutlineFilterChange: (value: string) => void;
@@ -47,9 +54,12 @@ interface NotebookSidebarProps {
   density: 'compact' | 'comfortable';
   onToggleDensity: () => void;
   onNewDocument: () => void;
+  recentDocs: RecentDocument[];
+  onOpenRecent: (entry: RecentDocument) => void;
   theme: Theme;
-  nextTheme: Theme;
-  onSetTheme: (theme: Theme) => void;
+  themePreference: ThemePreference;
+  nextTheme: ThemePreference;
+  onSetTheme: (theme: ThemePreference) => void;
   onCheckForUpdates: () => void;
   onShowShortcuts: () => void;
 }
@@ -65,7 +75,11 @@ export function NotebookSidebar({
   onToggleCollapsed,
   onResizeStart,
   onAddCell,
+  onAddCellOfKind,
+  lastCellKind,
   runtimes,
+  runtimesCollapsed,
+  onToggleRuntimesCollapsed,
   onOpenSettings,
   outlineFilter,
   onOutlineFilterChange,
@@ -79,12 +93,33 @@ export function NotebookSidebar({
   density,
   onToggleDensity,
   onNewDocument,
+  recentDocs,
+  onOpenRecent,
   theme,
+  themePreference,
   nextTheme,
   onSetTheme,
   onCheckForUpdates,
   onShowShortcuts,
 }: NotebookSidebarProps) {
+  const readyRuntimes = runtimes.filter((runtime) => runtime.available).length;
+  const [addKindOpen, setAddKindOpen] = useState(false);
+  const addKindRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!addKindOpen) return;
+    const close = (event: PointerEvent) => {
+      if (!addKindRef.current?.contains(event.target as Node)) setAddKindOpen(false);
+    };
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setAddKindOpen(false);
+    };
+    document.addEventListener('pointerdown', close);
+    document.addEventListener('keydown', closeOnEscape);
+    return () => {
+      document.removeEventListener('pointerdown', close);
+      document.removeEventListener('keydown', closeOnEscape);
+    };
+  }, [addKindOpen]);
   return (
     <aside
       className={`sidebar${collapsed ? ' collapsed' : ''}`}
@@ -113,39 +148,119 @@ export function NotebookSidebar({
         </button>
       </div>
 
-      <button
-        type="button"
-        className="add-cell-trigger"
-        onClick={onAddCell}
-        title="Add a text cell"
-        aria-label="Add a cell"
-      >
-        <Plus size={15} /> {!collapsed && 'Add cell'}
-      </button>
+      <div className="add-cell-group">
+        <button
+          type="button"
+          className="add-cell-trigger"
+          onClick={onAddCell}
+          title={`Add a ${CELL_LABELS[lastCellKind].toLowerCase()} cell (⌥⌘N)`}
+          aria-label="Add a cell"
+        >
+          <Plus size={15} /> {!collapsed && 'Add cell'}
+        </button>
+        {!collapsed && (
+          <div className="add-cell-split" ref={addKindRef}>
+            <button
+              type="button"
+              className="add-cell-kind-trigger"
+              aria-haspopup="menu"
+              aria-expanded={addKindOpen}
+              title="Choose a cell type to add"
+              aria-label="Choose a cell type to add"
+              onClick={() => setAddKindOpen((open) => !open)}
+            >
+              <ChevronDown size={13} />
+            </button>
+            {addKindOpen && (
+              <div
+                className="cell-kind-menu add-cell-kind-menu"
+                role="menu"
+                aria-label="New cell type"
+              >
+                {CELL_KINDS.map((kind) => (
+                  <button
+                    key={kind}
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setAddKindOpen(false);
+                      onAddCellOfKind(kind);
+                    }}
+                  >
+                    <span className={`kind-icon ${kind}`}>
+                      <CellIcon kind={kind} size={12} />
+                    </span>
+                    {CELL_LABELS[kind]}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+      </div>
 
       <section className="side-section">
-        {!collapsed && <span className="side-label">RUNTIMES</span>}
-        <div className="runtime-list" role="group" aria-label="Local runtimes">
-          {runtimes.map(({ label, available, tab }) => (
-            <button
-              key={label}
-              type="button"
-              className={`runtime-row ${available ? 'on' : ''}`}
-              title={`${label} ${available ? 'detected' : 'not detected'} · open settings`}
-              aria-label={`${label} ${available ? 'detected' : 'not detected'}`}
-              onClick={() => onOpenSettings(tab)}
-            >
-              <i className={available ? 'dot green' : 'dot'} />
-              {!collapsed && (
-                <>
-                  <span>{label}</span>
-                  <small>{available ? 'ready' : 'missing'}</small>
-                </>
-              )}
-            </button>
-          ))}
-        </div>
+        {!collapsed && (
+          <button
+            type="button"
+            className="side-label side-label-toggle"
+            onClick={onToggleRuntimesCollapsed}
+            aria-expanded={!runtimesCollapsed}
+            title={runtimesCollapsed ? 'Show runtimes' : 'Hide runtimes'}
+          >
+            <span>RUNTIMES</span>
+            <span className="side-label-meta">
+              {readyRuntimes}/{runtimes.length} ready
+              {runtimesCollapsed ? <ChevronRight size={11} /> : <ChevronDown size={11} />}
+            </span>
+          </button>
+        )}
+        {(!collapsed ? !runtimesCollapsed : true) && (
+          <div className="runtime-list" role="group" aria-label="Local runtimes">
+            {runtimes.map(({ label, available, tab }) => (
+              <button
+                key={label}
+                type="button"
+                className={`runtime-row ${available ? 'on' : ''}`}
+                title={`${label} ${available ? 'detected' : 'not detected'} · open settings`}
+                aria-label={`${label} ${available ? 'detected' : 'not detected'}`}
+                onClick={() => onOpenSettings(tab)}
+              >
+                <i className={available ? 'dot green' : 'dot'} />
+                {!collapsed && (
+                  <>
+                    <span>{label}</span>
+                    <small>{available ? 'ready' : 'missing'}</small>
+                  </>
+                )}
+              </button>
+            ))}
+          </div>
+        )}
       </section>
+
+      {!collapsed && recentDocs.length > 0 && (
+        <section className="side-section">
+          <span className="side-label">RECENT</span>
+          <div className="outline-list recent-list">
+            {recentDocs.slice(0, 5).map((entry) => (
+              <button
+                key={entry.path}
+                type="button"
+                className="outline-entry recent-entry"
+                title={entry.path}
+                onClick={() => onOpenRecent(entry)}
+              >
+                <span className="kind-icon text">
+                  <History size={12} />
+                </span>
+                <span className="outline-label">{entry.title}</span>
+                <small>{baseName(entry.path)}</small>
+              </button>
+            ))}
+          </div>
+        </section>
+      )}
 
       {!collapsed && (
         <section className="side-section">
@@ -234,11 +349,23 @@ export function NotebookSidebar({
           <button
             type="button"
             onClick={() => onSetTheme(nextTheme)}
-            title={`Switch to ${nextTheme} mode`}
-            aria-label={`Switch to ${nextTheme} mode`}
+            title={
+              nextTheme === 'system' ? 'Follow the system theme' : `Switch to ${nextTheme} mode`
+            }
+            aria-label={
+              nextTheme === 'system' ? 'Follow the system theme' : `Switch to ${nextTheme} mode`
+            }
           >
             {theme === 'dark' ? <Sun size={14} /> : <Moon size={14} />}
-            {!collapsed && <span>{theme === 'dark' ? 'Light mode' : 'Dark mode'}</span>}
+            {!collapsed && (
+              <span>
+                {themePreference === 'system'
+                  ? `System theme (${theme})`
+                  : theme === 'dark'
+                    ? 'Dark mode'
+                    : 'Light mode'}
+              </span>
+            )}
           </button>
           <button
             type="button"
@@ -287,7 +414,7 @@ export function NotebookSidebar({
             <br />
             <kbd>?</kbd> all shortcuts
           </button>
-          <span className="side-version">TAU {APP_VERSION} · LOCAL-FIRST</span>
+          <span className="side-version">Local-first · runs on this Mac</span>
           <div
             className="sidebar-resizer"
             role="separator"

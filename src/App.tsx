@@ -13,6 +13,7 @@ import {
   FileDown,
   FilePlus2,
   FileUp,
+  History as HistoryIcon,
   Keyboard,
   Moon,
   PanelLeftClose,
@@ -34,6 +35,7 @@ import {
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { CellCard } from './components/CellCard';
 import { CellIcon } from './components/CellIcon';
+import type { EditorHandle } from './components/CodeEditor';
 import { type CommandAction, CommandPalette } from './components/CommandPalette';
 import { ConfirmModal, type ConfirmOptions } from './components/ConfirmModal';
 import { ErrorBoundary } from './components/ErrorBoundary';
@@ -50,6 +52,7 @@ import { type RunOutputEvent, useStreamOutput } from './hooks/useStreamOutput';
 import { useTheme } from './hooks/useTheme';
 import {
   baseName,
+  CELL_KINDS,
   CELL_LABELS,
   cloneExampleDocument,
   createBlankDocument,
@@ -86,9 +89,15 @@ import {
 import { cellRunMark, changedCellIds, isRunnableCell, staleCellIds } from './lib/runState';
 import { RUNTIMES, runtimeFor } from './lib/runtimes';
 import { mergeScriptSources, remapScriptOutput } from './lib/scriptContext';
-import { buildSearchMatches, type SearchMatch } from './lib/search';
+import {
+  buildSearchMatches,
+  expandReplacement,
+  replaceInSource,
+  type SearchMatch,
+} from './lib/search';
 import { STORAGE_KEYS } from './lib/storageKeys';
 import { STARTER_TEMPLATES, type StarterTemplate } from './lib/templates';
+import type { ThemePreference } from './lib/theme';
 import { APP_VERSION } from './lib/version';
 import type {
   Cell,
@@ -123,6 +132,38 @@ function downloadFile(name: string, text: string, type = 'application/json') {
   anchor.click();
   anchor.remove();
   window.setTimeout(() => URL.revokeObjectURL(url), 0);
+}
+
+/** Visually select a span of an element's text (for search hits in output). */
+function selectTextInElement(element: HTMLElement, start: number, length: number): boolean {
+  const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
+  const nodes: Array<{ node: Text; start: number }> = [];
+  let total = 0;
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    nodes.push({ node: node as Text, start: total });
+    total += node.textContent?.length ?? 0;
+  }
+  if (start >= total) return false;
+  const locate = (offset: number) => {
+    for (const entry of nodes) {
+      const size = entry.node.textContent?.length ?? 0;
+      if (offset <= entry.start + size) {
+        return { node: entry.node, index: Math.max(offset - entry.start, 0) };
+      }
+    }
+    return null;
+  };
+  const from = locate(start);
+  const to = locate(Math.min(start + Math.max(length, 1), total));
+  if (!from || !to) return false;
+  const range = document.createRange();
+  range.setStart(from.node, from.index);
+  range.setEnd(to.node, to.index);
+  const selection = window.getSelection();
+  if (!selection) return false;
+  selection.removeAllRanges();
+  selection.addRange(range);
+  return true;
 }
 
 function selectResultOutput(result: RunResult): string {
@@ -175,6 +216,9 @@ export default function App() {
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [searchIndex, setSearchIndex] = useState(0);
+  const [searchCaseSensitive, setSearchCaseSensitive] = useState(false);
+  const [searchRegex, setSearchRegex] = useState(false);
+  const [searchReplace, setSearchReplace] = useState('');
   const [searchFlashId, setSearchFlashId] = useState<string | null>(null);
   const [searchFocusToken, setSearchFocusToken] = useState(0);
   const [savedFlash, setSavedFlash] = useState(false);
@@ -205,6 +249,28 @@ export default function App() {
     const stored = loadPreference<string>(STORAGE_KEYS.defaultCellLayout, 'auto');
     return stored === 'stacked' || stored === 'side-by-side' ? stored : 'auto';
   });
+
+  const [lastCellKind, setLastCellKind] = useState<CellKind>(() => {
+    const stored = loadPreference<string>(STORAGE_KEYS.lastCellKind, 'text');
+    return (CELL_KINDS as readonly string[]).includes(stored) ? (stored as CellKind) : 'text';
+  });
+  const [runProgress, setRunProgress] = useState<{
+    current: number;
+    total: number;
+    label: string;
+  } | null>(null);
+  const [runtimesCollapsed, setRuntimesCollapsed] = useState(() =>
+    loadPreference(STORAGE_KEYS.runtimesCollapsed, false),
+  );
+  // Collapse the runtime list automatically once tools are detected, unless
+  // the user already expressed a preference on a previous launch.
+  const runtimesPrefExplicitRef = useRef(
+    loadPreference<boolean | null>(STORAGE_KEYS.runtimesCollapsed, null) !== null,
+  );
+  const [editorFontSize, setEditorFontSize] = useState(() => {
+    const stored = loadPreference<number>(STORAGE_KEYS.editorFontSize, 12);
+    return Math.min(22, Math.max(9, stored));
+  });
   const [outlineFilter, setOutlineFilter] = useState('');
   const [showShortcuts, setShowShortcuts] = useState(false);
   const [scrolled, setScrolled] = useState(false);
@@ -213,9 +279,9 @@ export default function App() {
     (ConfirmOptions & { resolve: (value: boolean) => void }) | null
   >(null);
   const [settings, setSettings] = useState<RuntimeSettings>(loadSettings);
-  const [theme, setTheme] = useTheme();
+  const { preference: themePreference, theme, setPreference: setThemePreference } = useTheme();
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const editorsRef = useRef(new Map<string, HTMLTextAreaElement>());
+  const editorsRef = useRef(new Map<string, EditorHandle>());
   const cardRefs = useRef(new Map<string, HTMLElement>());
   const busyRef = useRef<Set<string>>(new Set());
   const docBusyRef = useRef(false);
@@ -411,13 +477,17 @@ export default function App() {
 
   const updateSource = useCallback(
     (id: string, source: string) => {
-      patchCell(id, { source, output: undefined, displays: undefined, status: undefined });
+      const current = docRef.current.cells.find((cell) => cell.id === id);
+      patchCell(id, {
+        source,
+        status: current?.status === 'running' ? 'running' : undefined,
+      });
       setDirty(true);
     },
     [patchCell],
   );
 
-  const registerEditor = useCallback((id: string, node: HTMLTextAreaElement | null) => {
+  const registerEditor = useCallback((id: string, node: EditorHandle | null) => {
     if (node) {
       editorsRef.current.set(id, node);
     } else {
@@ -447,6 +517,35 @@ export default function App() {
   useEffect(() => {
     savePreference(STORAGE_KEYS.defaultCellLayout, defaultCellLayout);
   }, [defaultCellLayout]);
+  useEffect(() => {
+    savePreference(STORAGE_KEYS.lastCellKind, lastCellKind);
+  }, [lastCellKind]);
+  useEffect(() => {
+    // Only persist a choice that was made (explicitly or by auto-collapse).
+    if (!runtimesPrefExplicitRef.current) return;
+    savePreference(STORAGE_KEYS.runtimesCollapsed, runtimesCollapsed);
+  }, [runtimesCollapsed]);
+  useEffect(() => {
+    document.documentElement.style.setProperty('--editor-font-size', `${editorFontSize}px`);
+    savePreference(STORAGE_KEYS.editorFontSize, editorFontSize);
+  }, [editorFontSize]);
+  const adjustEditorFontSize = useCallback((delta: number) => {
+    setEditorFontSize((size) => Math.min(22, Math.max(9, size + delta)));
+  }, []);
+
+  // The native window title mirrors the notebook name and its saved state.
+  useEffect(() => {
+    const title = `${dirty ? '• ' : ''}${doc.title.trim() || 'Untitled'} — Tau`;
+    document.title = title;
+    if (!IN_TAURI) return;
+    try {
+      void getCurrentWindow()
+        .setTitle(title)
+        .catch(() => {});
+    } catch {
+      // Older shells may not expose window titles; the in-app title still works.
+    }
+  }, [doc.title, dirty]);
   useEffect(() => {
     savePreference(STORAGE_KEYS.firstRunHint, firstRunDismissed);
   }, [firstRunDismissed]);
@@ -637,10 +736,9 @@ export default function App() {
       if (!isRunnableCell(cell)) return;
       if (busyRef.current.has(cell.id)) return;
       if (!trustedRef.current) {
-        setNotice({
-          message: 'This notebook is untrusted. Choose “Trust notebook” before running code.',
-          tone: 'error',
-        });
+        const message = 'This notebook is untrusted. Choose “Trust notebook” before running code.';
+        setNotice({ message, tone: 'error' });
+        pushToast({ message, tone: 'error' });
         return;
       }
       const session = sessionRef.current;
@@ -657,7 +755,7 @@ export default function App() {
         fromPreviousSession: false,
       });
       cardRefs.current.get(id)?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
-      setNotice({ message: 'Running cell locally…', tone: 'info' });
+      if (!runningAllRef.current) setNotice({ message: 'Running cell locally…', tone: 'info' });
 
       let streaming = true;
       try {
@@ -788,33 +886,53 @@ export default function App() {
         if (!result.cancelled) {
           markRunSource(id, cell.source);
         }
-        setNotice({
-          message: result.cancelled
-            ? 'Execution cancelled'
-            : result.timed_out
-              ? `Execution stopped after ${settings.timeoutSecs}s`
-              : result.success
-                ? contextInfo
-                  ? `${contextInfo.label} ${contextInfo.verb} with ${contextInfo.included} earlier ${
-                      contextInfo.included === 1 ? 'cell' : 'cells'
-                    } as context${contextInfo.truncated ? ' (stopped at an earlier changed cell)' : ''}`
-                  : 'Execution completed'
-                : 'Execution returned an error',
-          tone: result.success ? 'success' : result.cancelled ? 'info' : 'error',
-        });
+        // During a batch the progress line owns the notice; the batch summary
+        // reports the outcome at the end.
+        if (!runningAllRef.current) {
+          setNotice({
+            message: result.cancelled
+              ? 'Execution cancelled'
+              : result.timed_out
+                ? `Execution stopped after ${settings.timeoutSecs}s`
+                : result.success
+                  ? contextInfo
+                    ? `${contextInfo.label} ${contextInfo.verb} with ${contextInfo.included} earlier ${
+                        contextInfo.included === 1 ? 'cell' : 'cells'
+                      } as context${contextInfo.truncated ? ' (stopped at an earlier changed cell)' : ''}`
+                    : 'Execution completed'
+                  : 'Execution returned an error',
+            tone: result.success ? 'success' : result.cancelled ? 'info' : 'error',
+          });
+        }
       } catch (error) {
         streaming = false;
         if (sessionRef.current === session) {
           discardStreamOutput(id);
+          const message = String(error);
           patchCell(id, {
-            output: String(error),
+            output: message,
             displays: undefined,
             status: 'error',
             elapsedMs: Math.round(performance.now() - startedAt),
           });
           setDirty(true);
           markRunSource(id, cell.source);
-          setNotice({ message: 'Execution failed — check runtime settings', tone: 'error' });
+          const missing = /not found|no such file|command not found|enoent|spawn/i.test(message);
+          const runtime = runtimeFor(cell.kind);
+          const noticeMessage = missing
+            ? `${runtime?.label ?? 'Runtime'} could not be started — check runtime settings`
+            : 'Execution failed — see cell output';
+          setNotice({ message: noticeMessage, tone: 'error' });
+          if (missing) {
+            pushToast({
+              message: `${runtime?.label ?? 'Runtime'} is missing or misconfigured.`,
+              tone: 'error',
+              actionLabel: 'Open settings',
+              onAction: () => openSettings((runtime?.kind ?? 'advanced') as SettingsTab),
+            });
+          } else if (!runningAllRef.current) {
+            pushToast({ message: noticeMessage, tone: 'error' });
+          }
         }
       } finally {
         streaming = false;
@@ -831,7 +949,9 @@ export default function App() {
       discardStreamOutput,
       endBusy,
       markRunSource,
+      openSettings,
       patchCell,
+      pushToast,
       queueStreamOutput,
       settings,
       streamHandlersRef,
@@ -862,11 +982,34 @@ export default function App() {
       runAllCancelledRef.current = false;
       setRunningAll(true);
       setNotice({ message, tone: 'info' });
+      let failed = 0;
       try {
-        for (const target of targets) {
+        for (let i = 0; i < targets.length; i += 1) {
           if (runAllCancelledRef.current || sessionRef.current !== session) break;
+          const target = targets[i];
           const current = docRef.current.cells.find((cell) => cell.id === target.id);
-          if (current) await runCell(current);
+          if (!current) continue;
+          const label = CELL_LABELS[current.kind];
+          setRunProgress({ current: i + 1, total: targets.length, label });
+          setNotice({ message: `Running ${i + 1} of ${targets.length} · ${label}`, tone: 'info' });
+          await runCell(current);
+          const after = docRef.current.cells.find((cell) => cell.id === current.id);
+          if (after?.status === 'error') failed += 1;
+        }
+        if (sessionRef.current === session && !runAllCancelledRef.current) {
+          setNotice({
+            message:
+              failed > 0
+                ? `Run finished with ${failed} failed ${failed === 1 ? 'cell' : 'cells'}`
+                : `Ran ${targets.length} ${targets.length === 1 ? 'cell' : 'cells'}`,
+            tone: failed > 0 ? 'error' : 'success',
+          });
+          if (failed > 0) {
+            pushToast({
+              message: `Run finished with ${failed} failed ${failed === 1 ? 'cell' : 'cells'}.`,
+              tone: 'error',
+            });
+          }
         }
       } finally {
         // A document switch resets these flags itself; a stale loop must not
@@ -874,10 +1017,11 @@ export default function App() {
         if (sessionRef.current === session) {
           runningAllRef.current = false;
           setRunningAll(false);
+          setRunProgress(null);
         }
       }
     },
-    [runCell],
+    [pushToast, runCell],
   );
 
   const runAll = useCallback(() => {
@@ -998,9 +1142,24 @@ export default function App() {
         });
       } catch (error) {
         if (sessionRef.current === session) {
-          patchCell(id, { output: String(error), status: 'error' });
+          const message = String(error);
+          patchCell(id, { output: message, status: 'error' });
           setDirty(true);
-          setNotice({ message: 'LaTeX compilation failed', tone: 'error' });
+          const missing = /not found|no such file|command not found|enoent|spawn/i.test(message);
+          setNotice({
+            message: missing
+              ? 'LaTeX engine could not be started — check runtime settings'
+              : 'LaTeX compilation failed',
+            tone: 'error',
+          });
+          if (missing) {
+            pushToast({
+              message: 'LaTeX engine is missing or misconfigured.',
+              tone: 'error',
+              actionLabel: 'Open settings',
+              onAction: () => openSettings('latex'),
+            });
+          }
         }
       } finally {
         if (sessionRef.current === session) {
@@ -1012,7 +1171,9 @@ export default function App() {
     [
       beginBusy,
       endBusy,
+      openSettings,
       patchCell,
+      pushToast,
       settings.latexPath,
       settings.restrictedNetwork,
       settings.timeoutSecs,
@@ -1071,9 +1232,24 @@ export default function App() {
       });
     } catch (error) {
       if (sessionRef.current === session) {
-        patchCell(targetId, { output: String(error), status: 'error' });
+        const message = String(error);
+        patchCell(targetId, { output: message, status: 'error' });
         setDirty(true);
-        setNotice({ message: 'LaTeX compilation failed', tone: 'error' });
+        const missing = /not found|no such file|command not found|enoent|spawn/i.test(message);
+        setNotice({
+          message: missing
+            ? 'LaTeX engine could not be started — check runtime settings'
+            : 'LaTeX compilation failed',
+          tone: 'error',
+        });
+        if (missing) {
+          pushToast({
+            message: 'LaTeX engine is missing or misconfigured.',
+            tone: 'error',
+            actionLabel: 'Open settings',
+            onAction: () => openSettings('latex'),
+          });
+        }
       }
     } finally {
       if (sessionRef.current === session) {
@@ -1082,7 +1258,15 @@ export default function App() {
         setDocBusy(false);
       }
     }
-  }, [doc.cells, patchCell, settings.latexPath, settings.restrictedNetwork, settings.timeoutSecs]);
+  }, [
+    doc.cells,
+    openSettings,
+    patchCell,
+    pushToast,
+    settings.latexPath,
+    settings.restrictedNetwork,
+    settings.timeoutSecs,
+  ]);
 
   const exportTex = useCallback(async () => {
     const body = doc.cells
@@ -1474,11 +1658,13 @@ export default function App() {
     }
   }, []);
 
-  /** Insert a new cell (Text by default) at `index`, or at the end. */
+  /** Insert a new cell at `index`, or at the end. Remembers the last kind used. */
   const addCell = useCallback(
-    (kind: CellKind = 'text', index: number | null = null) => {
-      const cell = createCell(kind);
+    (kind?: CellKind, index: number | null = null) => {
+      const resolved = kind ?? lastCellKind;
+      const cell = createCell(resolved);
       if (defaultCellLayout !== 'auto') cell.layout = defaultCellLayout;
+      setLastCellKind(resolved);
       commitDoc((previous) => {
         const cells = [...previous.cells];
         const position = index === null ? cells.length : Math.min(Math.max(index, 0), cells.length);
@@ -1487,8 +1673,9 @@ export default function App() {
       });
       setEditingCellId(cell.id);
       window.requestAnimationFrame(() => editorsRef.current.get(cell.id)?.focus());
+      return cell.id;
     },
-    [commitDoc, defaultCellLayout],
+    [commitDoc, defaultCellLayout, lastCellKind],
   );
 
   const applyTemplate = useCallback(
@@ -1498,6 +1685,7 @@ export default function App() {
           ? docRef.current.cells[0]
           : null;
       const cell = existing ?? createCell(template.kind);
+      setLastCellKind(template.kind);
       commitDoc((previous) => {
         if (existing) {
           return {
@@ -1519,6 +1707,7 @@ export default function App() {
         }
         return { ...previous, cells: [...previous.cells, { ...cell, source: template.source }] };
       });
+      setEditingCellId(cell.id);
       window.requestAnimationFrame(() => editorsRef.current.get(cell.id)?.focus());
     },
     [commitDoc],
@@ -1545,6 +1734,7 @@ export default function App() {
 
   const changeCellKind = useCallback(
     (id: string, kind: CellKind) => {
+      setLastCellKind(kind);
       commitDoc((previous) => ({
         ...previous,
         cells: previous.cells.map((cell) =>
@@ -1649,13 +1839,62 @@ export default function App() {
   );
 
   const insertCellAt = useCallback(
-    (id: string, where: 'above' | 'below') => {
+    (id: string, where: 'above' | 'below', kind?: CellKind) => {
       const index = docRef.current.cells.findIndex((cell) => cell.id === id);
       if (index < 0) return;
-      addCell('text', where === 'above' ? index : index + 1);
+      addCell(kind, where === 'above' ? index : index + 1);
     },
     [addCell],
   );
+
+  const addCellBelow = useCallback(
+    (kind?: CellKind) => {
+      const anchor =
+        focusedCellRef.current ??
+        activeCellId ??
+        docRef.current.cells[docRef.current.cells.length - 1]?.id ??
+        null;
+      if (!anchor) {
+        addCell(kind, null);
+        return;
+      }
+      insertCellAt(anchor, 'below', kind);
+    },
+    [activeCellId, addCell, insertCellAt],
+  );
+
+  const addCellAbove = useCallback(
+    (kind?: CellKind) => {
+      const anchor = focusedCellRef.current ?? activeCellId ?? docRef.current.cells[0]?.id ?? null;
+      if (!anchor) {
+        addCell(kind, 0);
+        return;
+      }
+      insertCellAt(anchor, 'above', kind);
+    },
+    [activeCellId, addCell, insertCellAt],
+  );
+
+  const runAndAdvance = useCallback(() => {
+    const id = focusedCellRef.current ?? activeCellId;
+    const cells = docRef.current.cells;
+    const index = id ? cells.findIndex((entry) => entry.id === id) : -1;
+    const cell = index >= 0 ? cells[index] : undefined;
+    if (cell && (isRunnableCell(cell) || cell.kind === 'latex')) {
+      if (cell.kind === 'latex') void compileCell(cell);
+      else void runCell(cell);
+      const next = cells[index + 1];
+      if (next) {
+        window.requestAnimationFrame(() => {
+          cardRefs.current.get(next.id)?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+          editorsRef.current.get(next.id)?.focus();
+          setActiveCellId(next.id);
+        });
+      } else {
+        addCellBelow();
+      }
+    }
+  }, [activeCellId, addCellBelow, compileCell, runCell]);
 
   const setCellLayout = useCallback(
     (id: string, layout: CellLayout) => {
@@ -1686,6 +1925,14 @@ export default function App() {
       setNotice({ message: 'Code sessions are only available in the desktop app', tone: 'info' });
       return;
     }
+    const ok = await askConfirm({
+      title: 'Restart code session?',
+      message:
+        'This clears all runtime state and variables for this notebook. Cells will need to run again.',
+      confirmLabel: 'Restart session',
+      danger: true,
+    });
+    if (!ok) return;
     try {
       sessionRef.current = uid();
       const reset = invoke('reset_kernels');
@@ -1707,7 +1954,7 @@ export default function App() {
     } catch (error) {
       setNotice({ message: `Could not restart the code session: ${error}`, tone: 'error' });
     }
-  }, []);
+  }, [askConfirm]);
 
   const restartRuntime = useCallback(async (runtime: string, label: string) => {
     if (!IN_TAURI) {
@@ -1783,19 +2030,24 @@ export default function App() {
     }
   }, [settings]);
 
+  const searchOptions = useMemo(
+    () => ({ caseSensitive: searchCaseSensitive, regex: searchRegex }),
+    [searchCaseSensitive, searchRegex],
+  );
   const searchMatches = useMemo<SearchMatch[]>(
-    () => (searchOpen ? buildSearchMatches(doc, searchQuery) : []),
-    [doc, searchOpen, searchQuery],
+    () => (searchOpen ? buildSearchMatches(doc, searchQuery, searchOptions) : []),
+    [doc, searchOpen, searchQuery, searchOptions],
   );
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: a new query resets the highlighted match.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a new query or mode resets the highlighted match.
   useEffect(() => {
     setSearchIndex(0);
-  }, [searchQuery]);
+  }, [searchQuery, searchCaseSensitive, searchRegex]);
 
   const goToMatch = useCallback(
     (match: SearchMatch | undefined) => {
       if (!match) return;
+      setCollapsedCells((current) => current.filter((id) => id !== match.cellId));
       cardRefs.current.get(match.cellId)?.scrollIntoView({
         block: 'center',
         behavior: 'smooth',
@@ -1809,16 +2061,25 @@ export default function App() {
           const editor = editorsRef.current.get(match.cellId);
           if (!editor) return;
           editor.focus();
-          editor.setSelectionRange(
-            match.index,
-            match.index + Math.max(searchQuery.trim().length, 1),
-          );
+          editor.setSelectionRange(match.index, match.index + Math.max(match.length, 1));
+          editor.scrollToLine(match.line);
+        });
+      } else {
+        patchCell(match.cellId, { view: 'output' });
+        // Scroll the output pane to the matching line so the hit is visible.
+        window.requestAnimationFrame(() => {
+          const card = cardRefs.current.get(match.cellId);
+          const pre = card?.querySelector<HTMLElement>('.output-card pre');
+          if (!pre) return;
+          const lineHeight = Number.parseFloat(getComputedStyle(pre).lineHeight) || 16;
+          pre.scrollTop = Math.max(0, (match.line - 3) * lineHeight);
+          selectTextInElement(pre, match.index, match.length);
         });
       }
       setSearchFlashId(match.cellId);
       window.setTimeout(() => setSearchFlashId(null), 1600);
     },
-    [patchCell, searchQuery],
+    [patchCell],
   );
 
   const stepSearch = useCallback(
@@ -1839,6 +2100,46 @@ export default function App() {
     },
     [goToMatch, searchMatches],
   );
+
+  const replaceSearchMatch = useCallback(() => {
+    const match = searchMatches[searchIndex];
+    if (!match) return;
+    if (match.field !== 'source') {
+      setNotice({ message: 'Only source text can be replaced', tone: 'info' });
+      return;
+    }
+    const cell = docRef.current.cells.find((entry) => entry.id === match.cellId);
+    if (!cell) return;
+    const matched = cell.source.slice(match.index, match.index + match.length);
+    const expanded = expandReplacement(searchReplace, matched, searchQuery, searchOptions);
+    updateSource(
+      cell.id,
+      cell.source.slice(0, match.index) + expanded + cell.source.slice(match.index + match.length),
+    );
+  }, [searchIndex, searchMatches, searchOptions, searchQuery, searchReplace, updateSource]);
+
+  const replaceAllSearchMatches = useCallback(() => {
+    if (!searchQuery.trim()) return;
+    let replaced = 0;
+    commitDoc((previous) => ({
+      ...previous,
+      cells: previous.cells.map((cell) => {
+        const next = replaceInSource(cell.source, searchQuery, searchReplace, searchOptions);
+        if (next === cell.source) return cell;
+        replaced += 1;
+        return {
+          ...cell,
+          source: next,
+          status: cell.status === 'running' ? 'running' : undefined,
+        };
+      }),
+    }));
+    setNotice({
+      message:
+        replaced > 0 ? `Replaced matches in ${replaced} cells` : 'No source matches to replace',
+      tone: replaced > 0 ? 'success' : 'info',
+    });
+  }, [commitDoc, searchOptions, searchQuery, searchReplace]);
 
   const startSidebarResize = (event: React.PointerEvent<HTMLDivElement>) => {
     if (sidebarCollapsed) return;
@@ -1912,10 +2213,19 @@ export default function App() {
       }
       if (!event.metaKey && !event.ctrlKey) return;
 
-      if (event.key === '/') {
+      if (event.key === '/' && !event.shiftKey) {
         event.preventDefault();
         setShowShortcuts((open) => !open);
-      } else if (event.key.toLowerCase() === 'k') {
+      } else if (event.key === '=' || event.key === '+') {
+        event.preventDefault();
+        adjustEditorFontSize(1);
+      } else if (event.key === '-') {
+        event.preventDefault();
+        adjustEditorFontSize(-1);
+      } else if (event.key === '0') {
+        event.preventDefault();
+        setEditorFontSize(12);
+      } else if (event.key.toLowerCase() === 'k' && !event.altKey) {
         event.preventDefault();
         setCommandOpen((open) => !open);
       } else if (event.key.toLowerCase() === 'f') {
@@ -1948,6 +2258,22 @@ export default function App() {
           event.preventDefault();
           duplicateCell(id);
         }
+      } else if (event.altKey && (event.code === 'KeyN' || event.key.toLowerCase() === 'n')) {
+        event.preventDefault();
+        if (event.shiftKey) addCellAbove();
+        else addCellBelow();
+      } else if (
+        event.key === 'Enter' &&
+        (event.metaKey || event.ctrlKey) &&
+        !event.shiftKey &&
+        !event.altKey
+      ) {
+        const id = focusedCellRef.current ?? activeCellId;
+        const cell = id ? docRef.current.cells.find((entry) => entry.id === id) : undefined;
+        if (cell && (isRunnableCell(cell) || cell.kind === 'latex')) {
+          event.preventDefault();
+          runAndAdvance();
+        }
       } else if (event.altKey && (event.key === 'ArrowUp' || event.key === 'ArrowDown')) {
         const id = focusedCellRef.current;
         if (id) {
@@ -1956,16 +2282,22 @@ export default function App() {
         }
       } else if (
         event.altKey &&
-        (event.key.toLowerCase() === 'j' || event.key.toLowerCase() === 'k')
+        (event.code === 'KeyJ' ||
+          event.code === 'KeyK' ||
+          event.key.toLowerCase() === 'j' ||
+          event.key.toLowerCase() === 'k')
       ) {
         event.preventDefault();
-        focusSibling(event.key.toLowerCase() === 'j' ? 1 : -1);
+        focusSibling(event.code === 'KeyJ' || event.key.toLowerCase() === 'j' ? 1 : -1);
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [
     activeCellId,
+    addCellAbove,
+    adjustEditorFontSize,
+    addCellBelow,
     commandOpen,
     compileCell,
     confirmState,
@@ -1975,6 +2307,7 @@ export default function App() {
     openDocument,
     printNotebook,
     redo,
+    runAndAdvance,
     runCell,
     saveDocument,
     saveDocumentAs,
@@ -2001,10 +2334,18 @@ export default function App() {
     }
     return [...present.entries()];
   }, [doc.cells]);
-  const nextTheme = theme === 'dark' ? 'light' : 'dark';
+  const nextTheme: ThemePreference =
+    themePreference === 'system' ? 'light' : themePreference === 'light' ? 'dark' : 'system';
   const hasLatex = doc.cells.some((cell) => cell.kind === 'latex');
   const runnableCount = doc.cells.filter(isRunnableCell).length;
   const readyRuntimes = runtimes.filter((runtime) => runtime.available).length;
+  useEffect(() => {
+    if (runtimesPrefExplicitRef.current) return;
+    runtimesPrefExplicitRef.current = true;
+    if (readyRuntimes >= runtimes.length - 1 && runtimes.length > 2) {
+      setRuntimesCollapsed(true);
+    }
+  }, [readyRuntimes, runtimes.length]);
   const outlineCells = useMemo(
     () =>
       doc.cells
@@ -2058,15 +2399,51 @@ export default function App() {
     ? [
         {
           id: 'add-cell',
-          label: 'Add cell',
+          label: `Add ${CELL_LABELS[lastCellKind]} cell below`,
           group: 'Notebook',
-          keywords: 'new insert',
+          keywords: 'new insert below',
+          hint: '⌥⌘N',
           icon: <Plus size={13} />,
-          run: () =>
-            addCell(
-              'text',
-              activeCellId ? doc.cells.findIndex((cell) => cell.id === activeCellId) + 1 : null,
-            ),
+          run: () => addCellBelow(),
+        },
+        {
+          id: 'add-cell-above',
+          label: `Add ${CELL_LABELS[lastCellKind]} cell above`,
+          group: 'Notebook',
+          keywords: 'new insert above',
+          hint: '⇧⌥⌘N',
+          icon: <Plus size={13} />,
+          run: () => addCellAbove(),
+        },
+        ...CELL_KINDS.flatMap((kind) => [
+          {
+            id: `add-${kind}`,
+            label: `Add ${CELL_LABELS[kind]} cell`,
+            group: 'Notebook',
+            keywords: `new insert ${kind}`,
+            icon: <CellIcon kind={kind} size={13} />,
+            run: () => addCellBelow(kind),
+          },
+          {
+            id: `convert-${kind}`,
+            label: `Change focused cell to ${CELL_LABELS[kind]}`,
+            group: 'Notebook',
+            keywords: `type kind convert ${kind}`,
+            icon: <CellIcon kind={kind} size={13} />,
+            run: () => {
+              const id = focusedCellRef.current ?? activeCellId;
+              if (id) changeCellKind(id, kind);
+            },
+          },
+        ]),
+        {
+          id: 'run-and-advance',
+          label: 'Run cell and advance',
+          group: 'Notebook',
+          keywords: 'execute next',
+          hint: '⌘↵',
+          icon: <Play size={13} />,
+          run: runAndAdvance,
         },
         {
           id: 'run-all',
@@ -2208,6 +2585,21 @@ export default function App() {
           icon: <Keyboard size={13} />,
           run: () => setShowShortcuts(true),
         },
+        ...(firstRunDismissed
+          ? [
+              {
+                id: 'show-tips',
+                label: 'Show first-run tips',
+                group: 'Help',
+                keywords: 'hint onboarding welcome',
+                icon: <BookOpen size={13} />,
+                run: () => {
+                  setFirstRunDismissed(false);
+                  savePreference(STORAGE_KEYS.firstRunHint, false);
+                },
+              },
+            ]
+          : []),
         {
           id: 'save',
           label: 'Save notebook',
@@ -2233,6 +2625,14 @@ export default function App() {
           icon: <FileUp size={13} />,
           run: () => void openDocument(),
         },
+        ...(IN_TAURI ? recentDocs.slice(0, 8) : []).map((entry) => ({
+          id: `recent-${entry.path}`,
+          label: `Open recent: ${entry.title}`,
+          group: 'Document',
+          keywords: `${entry.path} recent`,
+          icon: <HistoryIcon size={13} />,
+          run: () => void openRecent(entry),
+        })),
         {
           id: 'new',
           label: 'New notebook',
@@ -2312,10 +2712,10 @@ export default function App() {
           : []),
         {
           id: 'theme',
-          label: `Switch to ${nextTheme} mode`,
+          label: nextTheme === 'system' ? 'Use system theme' : `Switch to ${nextTheme} mode`,
           group: 'View',
           icon: nextTheme === 'dark' ? <Moon size={13} /> : <Sun size={13} />,
-          run: () => setTheme(nextTheme),
+          run: () => setThemePreference(nextTheme),
         },
         {
           id: 'reading',
@@ -2384,7 +2784,14 @@ export default function App() {
         onToggleCollapsed={() => setSidebarCollapsed((value) => !value)}
         onResizeStart={startSidebarResize}
         onAddCell={() => addCell()}
+        onAddCellOfKind={(kind) => addCell(kind)}
+        lastCellKind={lastCellKind}
         runtimes={runtimes}
+        runtimesCollapsed={runtimesCollapsed}
+        onToggleRuntimesCollapsed={() => {
+          runtimesPrefExplicitRef.current = true;
+          setRuntimesCollapsed((value) => !value);
+        }}
         onOpenSettings={(tab) => openSettings(tab)}
         outlineFilter={outlineFilter}
         onOutlineFilterChange={setOutlineFilter}
@@ -2400,9 +2807,12 @@ export default function App() {
           setDensity((value) => (value === 'compact' ? 'comfortable' : 'compact'))
         }
         onNewDocument={() => void newDocument()}
+        recentDocs={IN_TAURI ? recentDocs : []}
+        onOpenRecent={(entry) => void openRecent(entry)}
         theme={theme}
+        themePreference={themePreference}
         nextTheme={nextTheme}
-        onSetTheme={setTheme}
+        onSetTheme={setThemePreference}
         onCheckForUpdates={() => void checkForUpdates()}
         onShowShortcuts={() => setShowShortcuts(true)}
       />
@@ -2418,10 +2828,13 @@ export default function App() {
 
         {!trusted && (
           <div className="draft-banner trust-banner" role="alert">
-            <span>This notebook was opened from a file. Its code runs with your permissions.</span>
+            <span>
+              This notebook was opened from a file. Code cells can access your files and run with
+              your permissions — review before running.
+            </span>
             <div className="draft-actions">
               <button type="button" className="run" onClick={() => setTrust(true)}>
-                Trust notebook
+                Trust this notebook
               </button>
             </div>
           </div>
@@ -2499,9 +2912,23 @@ export default function App() {
               <Keyboard size={14} />
             </button>
             <span className="top-divider" />
-            <button type="button" onClick={() => void saveDocument()} title="Save notebook (⌘S)">
-              <Download size={14} /> <span className="btn-label">Save</span>
+            <button
+              type="button"
+              onClick={() => void saveDocument()}
+              title={filePath ? 'Save notebook (⌘S)' : 'Save notebook as… (⌘S)'}
+            >
+              <Download size={14} />{' '}
+              <span className="btn-label">{filePath ? 'Save' : 'Save as…'}</span>
             </button>
+            {filePath && (
+              <button
+                type="button"
+                onClick={() => void saveDocumentAs()}
+                title="Save notebook as… (⇧⌘S)"
+              >
+                <FileDown size={14} /> <span className="btn-label">Save as</span>
+              </button>
+            )}
             <button type="button" onClick={() => void openDocument()} title="Open notebook (⌘O)">
               <FileUp size={14} /> <span className="btn-label">Open</span>
             </button>
@@ -2567,6 +2994,14 @@ export default function App() {
             onQueryChange={setSearchQuery}
             matches={searchMatches}
             activeIndex={searchIndex}
+            caseSensitive={searchCaseSensitive}
+            onToggleCaseSensitive={() => setSearchCaseSensitive((value) => !value)}
+            regex={searchRegex}
+            onToggleRegex={() => setSearchRegex((value) => !value)}
+            replaceText={searchReplace}
+            onReplaceTextChange={setSearchReplace}
+            onReplace={replaceSearchMatch}
+            onReplaceAll={replaceAllSearchMatches}
             onNext={() => stepSearch(1)}
             onPrevious={() => stepSearch(-1)}
             onSelect={selectSearchMatch}
@@ -2582,8 +3017,8 @@ export default function App() {
           {!firstRunDismissed && (
             <div className="first-run-hint" role="note">
               <span>
-                <b>⇧↵</b> runs a cell · hold a cell header to reorder · everything stays on this
-                machine.
+                <b>⇧↵</b> runs a cell · <b>⌘K</b> commands · <b>⌘F</b> find · hold a header to
+                reorder. Everything stays on this machine.
               </span>
               <button
                 type="button"
@@ -2621,7 +3056,7 @@ export default function App() {
                 <div className="cell-insert">
                   <button
                     type="button"
-                    onClick={() => addCell('text', index)}
+                    onClick={() => addCell(undefined, index)}
                     title="Insert a cell here"
                     aria-label={`Insert a cell before cell ${index + 1}`}
                   >
@@ -2678,28 +3113,29 @@ export default function App() {
               type="button"
               className="add-cell-end"
               onClick={() => addCell()}
-              title="Add a cell at the end"
+              title={`Add a ${CELL_LABELS[lastCellKind].toLowerCase()} cell at the end`}
             >
               <Plus size={14} /> Add cell
             </button>
           </div>
-
-          <StatusBar
-            notice={notice}
-            changedCount={changedIds.length}
-            busyCount={busyCells.size}
-            firstBusyCellId={firstBusyCellId}
-            failedCellId={failedCell?.id}
-            readyRuntimes={readyRuntimes}
-            runtimeCount={runtimes.length}
-            hasCodeCells={hasCodeCells}
-            autoSave={autoSave}
-            filePath={filePath}
-            onRunChanged={runChanged}
-            onGoToCell={goToCell}
-            onRestartSession={() => void restartSession()}
-          />
         </main>
+
+        <StatusBar
+          notice={notice}
+          changedCount={changedIds.length}
+          busyCount={busyCells.size}
+          firstBusyCellId={firstBusyCellId}
+          failedCellId={failedCell?.id}
+          readyRuntimes={readyRuntimes}
+          runtimeCount={runtimes.length}
+          hasCodeCells={hasCodeCells}
+          autoSave={autoSave}
+          filePath={filePath}
+          runProgress={runProgress}
+          onRunChanged={runChanged}
+          onGoToCell={goToCell}
+          onRestartSession={() => void restartSession()}
+        />
       </div>
 
       {showSettings && (
@@ -2709,12 +3145,31 @@ export default function App() {
           initialTab={settingsTab}
           onChange={(patch) => setSettings((previous) => ({ ...previous, ...patch }))}
           onReset={() => {
-            setSettings({ ...DEFAULT_SETTINGS });
-            setNotice({ message: 'Runtime settings reset', tone: 'info' });
+            const previous = { ...settings };
+            void (async () => {
+              const ok = await askConfirm({
+                title: 'Reset runtime settings?',
+                message:
+                  'This resets executable paths and runtime settings on this device to their defaults.',
+                confirmLabel: 'Reset defaults',
+                danger: true,
+              });
+              if (!ok) return;
+              setSettings({ ...DEFAULT_SETTINGS });
+              setNotice({ message: 'Runtime settings reset', tone: 'info' });
+              pushToast({
+                message: 'Runtime settings reset to defaults.',
+                tone: 'info',
+                actionLabel: 'Undo',
+                onAction: () => setSettings(previous),
+              });
+            })();
           }}
           onRecheck={recheckTools}
           defaultCellLayout={defaultCellLayout}
           onDefaultCellLayoutChange={setDefaultCellLayout}
+          editorFontSize={editorFontSize}
+          onEditorFontSizeChange={setEditorFontSize}
           onClose={() => setShowSettings(false)}
         />
       )}

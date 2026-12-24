@@ -10,11 +10,11 @@ import '@fontsource/source-serif-4/500.css';
 import '@fontsource/source-serif-4/600.css';
 import App from './App';
 import { ErrorBoundary } from './components/ErrorBoundary';
-import { applyTheme, loadTheme } from './lib/theme';
+import { applyTheme, loadThemePreference, resolveTheme } from './lib/theme';
 import './style.css';
 import 'katex/dist/katex.min.css';
 
-applyTheme(loadTheme());
+applyTheme(resolveTheme(loadThemePreference()));
 
 const root = document.getElementById('root');
 if (!root) throw new Error('Root element not found');

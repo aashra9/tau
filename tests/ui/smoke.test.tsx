@@ -4,7 +4,9 @@ import { CellCard } from '../../src/components/CellCard';
 import { CommandPalette } from '../../src/components/CommandPalette';
 import { parseScene3d } from '../../src/components/Scene3d';
 import { SettingsModal } from '../../src/components/SettingsModal';
+import { ToastStack } from '../../src/components/ToastStack';
 import { DEFAULT_SETTINGS, SCENE_DISPLAY_MIME } from '../../src/lib/document';
+import type { RunMark } from '../../src/lib/runState';
 import type { Cell } from '../../src/types';
 
 describe('command palette', () => {
@@ -123,6 +125,7 @@ describe('cell displays', () => {
     options: {
       trusted?: boolean;
       readingMode?: boolean;
+      runMark?: RunMark;
       onViewChange?: (id: string, view: 'input' | 'output') => void;
       onEditingChange?: (id: string, editing: boolean) => void;
     } = {},
@@ -133,7 +136,7 @@ describe('cell displays', () => {
         index={0}
         total={1}
         busy={false}
-        runMark="ok"
+        runMark={options.runMark ?? 'ok'}
         dragging={false}
         active={false}
         readingMode={options.readingMode ?? false}
@@ -254,6 +257,53 @@ describe('cell displays', () => {
     expect(await screen.findByText(/needs WebGL/)).toBeTruthy();
   });
 
+  describe('stale output after edits', () => {
+    it('keeps previous output visible but marks it stale when a cell is changed', () => {
+      renderCell(
+        {
+          id: 's',
+          kind: 'sage',
+          source: 'print(2)',
+          output: '1',
+          status: 'ok',
+          view: 'output',
+        },
+        { runMark: 'changed' },
+      );
+      expect(screen.getByText('1')).toBeTruthy();
+      expect(screen.getByText('Changed')).toBeTruthy();
+      expect(screen.getByText('from previous run')).toBeTruthy();
+      expect(screen.queryByText('OK')).toBeNull();
+      expect(document.querySelector('.output-card.stale')).toBeTruthy();
+    });
+
+    it('hides stale Lean diagnostics, but keeps the raw output', () => {
+      renderCell(
+        {
+          id: 'l',
+          kind: 'lean',
+          source: 'example : Nat := 2',
+          output: 'Main.lean:1:1: error: bad\nsomething else',
+          status: 'error',
+          view: 'output',
+        },
+        { runMark: 'changed' },
+      );
+      expect(screen.queryByTitle('Jump to this line')).toBeNull();
+      expect(screen.queryByText('1 issue')).toBeNull();
+      expect(screen.getByText(/from previous run/)).toBeTruthy();
+      expect(screen.getByText('bad', { exact: false })).toBeTruthy();
+    });
+  });
+
+  it('filters cell types in the kind menu', () => {
+    renderCell({ id: 'k', kind: 'markdown', source: '', view: 'input' });
+    fireEvent.click(screen.getByTitle('Change cell type'));
+    fireEvent.change(screen.getByLabelText('Filter cell types'), { target: { value: 'lean' } });
+    expect(screen.getByRole('menuitemradio', { name: /Lean 4/ })).toBeTruthy();
+    expect(screen.queryByRole('menuitemradio', { name: /Python/ })).toBeNull();
+  });
+
   describe('cell panes', () => {
     it('renders prose as a preview by default and reveals the editor on double-click', () => {
       const onViewChange = vi.fn();
@@ -282,6 +332,21 @@ describe('cell displays', () => {
       expect(document.querySelector('.preview-card')).toBeTruthy();
       expect(screen.queryByRole('textbox')).toBeNull();
     });
+
+    it('renders text cells as plain prose in reading mode and allows editing', () => {
+      const onViewChange = vi.fn();
+      const onEditingChange = vi.fn();
+      renderCell(
+        { id: 't', kind: 'text', source: 'Plain notes here' },
+        { readingMode: true, onViewChange, onEditingChange },
+      );
+      expect(screen.getByText('Plain notes here')).toBeTruthy();
+      expect(screen.queryByRole('textbox')).toBeNull();
+
+      fireEvent.doubleClick(document.querySelector('.preview-card') as Element);
+      expect(onViewChange).toHaveBeenCalledWith('t', 'input');
+      expect(onEditingChange).toHaveBeenCalledWith('t', true);
+    });
   });
 });
 
@@ -302,5 +367,39 @@ describe('3D scene data', () => {
     expect(parseScene3d('not json')).toBeNull();
     expect(parseScene3d('{"bounds":[]}')).toBeNull();
     expect(parseScene3d('{"bounds":[{"x":0,"y":0,"z":0},{"x":1,"y":1,"z":1}]}')).not.toBeNull();
+  });
+});
+
+describe('toasts', () => {
+  it('keeps error toasts until dismissed and announces them as alerts', () => {
+    vi.useFakeTimers();
+    try {
+      const onDismiss = vi.fn();
+      render(
+        <ToastStack
+          toasts={[{ id: 'e', message: 'Execution failed', tone: 'error' }]}
+          onDismiss={onDismiss}
+        />,
+      );
+      expect(screen.getByRole('alert').textContent).toContain('Execution failed');
+      vi.advanceTimersByTime(10_000);
+      expect(onDismiss).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('auto-dismisses informational toasts', () => {
+    vi.useFakeTimers();
+    try {
+      const onDismiss = vi.fn();
+      render(
+        <ToastStack toasts={[{ id: 'i', message: 'Saved', tone: 'info' }]} onDismiss={onDismiss} />,
+      );
+      vi.advanceTimersByTime(6000);
+      expect(onDismiss).toHaveBeenCalledWith('i');
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

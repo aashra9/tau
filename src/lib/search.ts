@@ -1,10 +1,19 @@
 import type { TauDocument } from '../types';
 
+export interface SearchOptions {
+  /** Match case exactly instead of the default case-insensitive search. */
+  caseSensitive?: boolean;
+  /** Treat the query as a regular expression. */
+  regex?: boolean;
+}
+
 export interface SearchMatch {
   cellId: string;
   cellIndex: number;
   field: 'source' | 'output';
   index: number;
+  /** Length of the matched text. */
+  length: number;
   line: number;
   /** A trimmed, windowed line of context around the match. */
   preview: string;
@@ -39,10 +48,33 @@ export function searchPreview(
   };
 }
 
+export function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+/**
+ * The global matcher for a query, or null when the query is blank or an
+ * invalid regular expression.
+ */
+export function searchPattern(query: string, options: SearchOptions = {}): RegExp | null {
+  const needle = query.trim();
+  if (!needle) return null;
+  const source = options.regex ? needle : escapeRegExp(needle);
+  try {
+    return new RegExp(source, options.caseSensitive ? 'g' : 'gi');
+  } catch {
+    return null;
+  }
+}
+
 /** Every source and output match for a query, with line numbers and context. */
-export function buildSearchMatches(doc: TauDocument, query: string): SearchMatch[] {
-  const needle = query.trim().toLowerCase();
-  if (!needle) return [];
+export function buildSearchMatches(
+  doc: TauDocument,
+  query: string,
+  options: SearchOptions = {},
+): SearchMatch[] {
+  const pattern = searchPattern(query, options);
+  if (!pattern) return [];
 
   const matches: SearchMatch[] = [];
   doc.cells.forEach((cell, cellIndex) => {
@@ -51,11 +83,13 @@ export function buildSearchMatches(doc: TauDocument, query: string): SearchMatch
       ['output', cell.output ?? ''],
     ];
     for (const [field, text] of fields) {
-      const haystack = text.toLowerCase();
-      let index = haystack.indexOf(needle);
+      pattern.lastIndex = 0;
+      let match = pattern.exec(text);
       let line = 1;
       let scanned = 0;
-      while (index !== -1) {
+      while (match) {
+        const index = match.index;
+        const length = match[0].length;
         for (let cursor = scanned; cursor < index; cursor += 1) {
           if (text[cursor] === '\n') line += 1;
         }
@@ -65,12 +99,48 @@ export function buildSearchMatches(doc: TauDocument, query: string): SearchMatch
           cellIndex,
           field,
           index,
+          length,
           line,
           ...searchPreview(text, index),
         });
-        index = haystack.indexOf(needle, index + needle.length);
+        // An empty match (such as `x*`) would otherwise loop forever.
+        if (length === 0) pattern.lastIndex += 1;
+        match = pattern.exec(text);
       }
     }
   });
   return matches;
+}
+
+/** Expand `$1`-style group references for a regex replacement, safely. */
+export function expandReplacement(
+  replacement: string,
+  matchedText: string,
+  query: string,
+  options: SearchOptions = {},
+): string {
+  if (!options.regex) return replacement;
+  try {
+    const single = new RegExp(query.trim(), options.caseSensitive ? '' : 'i');
+    return matchedText.replace(single, replacement);
+  } catch {
+    return replacement;
+  }
+}
+
+/**
+ * Replace every match in one source string. Returns the new text; callers
+ * decide whether the change is worth committing.
+ */
+export function replaceInSource(
+  source: string,
+  query: string,
+  replacement: string,
+  options: SearchOptions = {},
+): string {
+  const pattern = searchPattern(query, options);
+  if (!pattern) return source;
+  if (options.regex) return source.replace(pattern, replacement);
+  // Literal replacement: `$` in the replacement text is not a group reference.
+  return source.replace(pattern, () => replacement);
 }

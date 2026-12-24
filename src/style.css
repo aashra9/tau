@@ -58,6 +58,13 @@
   --text-meta: #828d87;
   --text-saved: #7f8b85;
   --text-status: #7e8a84;
+  --syntax-keyword: #9fc5b4;
+  --syntax-string: #c9b98a;
+  --syntax-number: #b4a5d6;
+  --syntax-comment: #6d7772;
+  --syntax-function: #8fb8cc;
+  --syntax-type: #d3a98f;
+  --syntax-variable: #c8cfcb;
   --text-index: #818c86;
   --text-footer: #7e8983;
   --text-hint: #828d87;
@@ -189,6 +196,13 @@
   --text-meta: #6d786f;
   --text-saved: #667269;
   --text-status: #616d66;
+  --syntax-keyword: #2f6b57;
+  --syntax-string: #8a6d1f;
+  --syntax-number: #6b4f9e;
+  --syntax-comment: #8a948f;
+  --syntax-function: #2f5f7a;
+  --syntax-type: #9a5b32;
+  --syntax-variable: #3a423e;
   --text-index: #6f7973;
   --text-footer: #626e67;
   --text-hint: #6e7972;
@@ -606,7 +620,7 @@ body {
   color: var(--text-editor);
   padding: 19px 20px;
   font:
-    12px/1.8 var(--font-mono),
+    var(--editor-font-size, 12px)/1.8 var(--font-mono),
     SFMono-Regular,
     monospace;
   tab-size: 2;
@@ -616,7 +630,7 @@ body {
     var(--font-sans),
     -apple-system,
     sans-serif;
-  font-size: 13px;
+  font-size: calc(var(--editor-font-size, 12px) + 1px);
   line-height: 1.8;
 }
 .code-editor.latex {
@@ -696,18 +710,6 @@ body {
 }
 .err {
   color: var(--err);
-}
-.statusbar {
-  display: flex;
-  justify-content: space-between;
-  color: var(--text-status);
-  font: 9px var(--font-mono);
-  padding: 8px 1px;
-}
-.statusbar span {
-  display: flex;
-  align-items: center;
-  gap: 7px;
 }
 .modal-backdrop {
   position: fixed;
@@ -1081,6 +1083,44 @@ a:focus-visible {
 .add-cell-trigger:hover {
   border-color: var(--accent-hover);
   background: var(--accent-hover);
+}
+.add-cell-group {
+  display: flex;
+  align-items: stretch;
+  width: 100%;
+}
+.add-cell-group .add-cell-trigger {
+  border-top-right-radius: 0;
+  border-bottom-right-radius: 0;
+}
+.add-cell-split {
+  position: relative;
+  display: flex;
+  flex: 0 0 auto;
+}
+.add-cell-kind-trigger {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 8px;
+  border: 1px solid var(--accent);
+  border-left: 1px solid color-mix(in srgb, var(--accent-text) 35%, transparent);
+  border-radius: 0 8px 8px 0;
+  background: var(--accent);
+  color: var(--accent-text);
+  cursor: pointer;
+}
+.add-cell-kind-trigger:hover {
+  background: var(--accent-hover);
+  border-color: var(--accent-hover);
+}
+.add-cell-kind-menu {
+  left: auto;
+  right: 0;
+  min-width: 180px;
+}
+.sidebar.collapsed .add-cell-group .add-cell-trigger {
+  border-radius: 8px;
 }
 .side-section {
   display: flex;
@@ -1544,10 +1584,6 @@ a:focus-visible {
   color: #4c5549;
   font-size: 12px;
   text-align: center;
-}
-.statusbar {
-  flex: 0 0 auto;
-  padding: 9px 2px 2px;
 }
 
 @media (max-width: 980px) {
@@ -2093,34 +2129,58 @@ a:focus-visible {
   }
 }
 
-/* Settings tabs */
+/* Settings: grouped left navigation */
 .settings-modal {
-  width: 540px;
+  width: 660px;
+}
+.settings-layout {
+  display: flex;
+  gap: 18px;
+  min-height: 280px;
 }
 .settings-tabs {
   display: flex;
-  flex-wrap: wrap;
-  gap: 2px 4px;
-  margin-bottom: 14px;
-  border-bottom: 1px solid var(--border-soft);
+  flex-direction: column;
+  flex: 0 0 150px;
+  gap: 10px;
+  border-right: 1px solid var(--border-soft);
+  padding-right: 10px;
+}
+.settings-tab-group {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.settings-tab-label {
+  padding: 2px 6px;
+  color: var(--text-hint);
+  font: 600 8px var(--font-mono);
+  letter-spacing: 1px;
+  text-transform: uppercase;
 }
 .settings-tabs button {
-  padding: 7px 8px;
+  padding: 6px 8px;
   border: 0;
-  border-bottom: 2px solid transparent;
+  border-left: 2px solid transparent;
+  border-radius: 0 5px 5px 0;
   background: none;
   color: var(--text-muted);
   font: 600 10px var(--font-sans);
+  text-align: left;
   cursor: pointer;
 }
 .settings-tabs button:hover {
+  background: var(--bg-head-nested);
   color: var(--text-strong);
 }
 .settings-tabs button.active {
-  border-bottom-color: var(--accent);
+  border-left-color: var(--accent);
+  background: var(--bg-selected);
   color: var(--text-strong);
 }
 .settings-body {
+  flex: 1;
+  min-width: 0;
   min-height: 220px;
 }
 .recheck {
@@ -2630,6 +2690,9 @@ button:not(:disabled):active {
   display: flex;
   align-items: center;
   gap: 14px;
+  min-width: 0;
+  flex-wrap: wrap;
+  justify-content: flex-end;
 }
 .running-count {
   display: inline-flex;
@@ -3156,19 +3219,42 @@ body.is-holding * {
   animation: tau-rise 140ms var(--ease);
 }
 
-/* Status line: a quiet footnote */
+
+/* Status line: fixed footer so feedback stays visible while scrolling */
 .statusbar {
-  margin-top: 16px;
-  padding: 10px 2px 2px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 16px;
+  flex: 0 0 auto;
+  min-width: 0;
+  padding: 8px 16px;
   border-top: 1px solid var(--border-faint);
+  background: var(--bg-chrome);
   color: var(--text-hint);
+  font: 9px var(--font-mono);
   letter-spacing: 0.2px;
 }
+.statusbar span {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
 .statusbar .notice {
+  flex: 1 1 16rem;
+  min-width: 0;
+  overflow: hidden;
   color: var(--text-muted);
 }
+.statusbar .notice .notice-text {
+  display: block;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .status-meta {
-  gap: 16px;
+  flex: 0 0 auto;
 }
 
 /* --- Usability pass: starters, palette sections, search results, output tools --- */
@@ -3351,6 +3437,55 @@ body.is-holding * {
   display: flex;
   align-items: center;
   gap: 7px;
+}
+.search-toggle {
+  min-width: 22px;
+  padding: 0 5px;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  background: none;
+  color: var(--text-hint);
+  font: 600 10px var(--font-mono);
+  cursor: pointer;
+}
+.search-toggle.on {
+  border-color: var(--accent);
+  background: var(--bg-selected);
+  color: var(--text-strong);
+}
+.notebook-search-replace {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  border-top: 1px solid var(--border-faint);
+}
+.notebook-search-replace input {
+  flex: 1;
+  min-width: 0;
+  padding: 4px 8px;
+  border: 1px solid var(--border-faint);
+  border-radius: 5px;
+  background: var(--bg-base);
+  color: var(--text-primary);
+  font: 11px var(--font-mono);
+}
+.notebook-search-replace button {
+  padding: 3px 8px;
+  border: 1px solid var(--border-faint);
+  border-radius: 5px;
+  background: none;
+  color: var(--text-secondary);
+  font: 600 10px var(--font-sans);
+  cursor: pointer;
+}
+.notebook-search-replace button:hover:not(:disabled) {
+  border-color: var(--border-strong);
+  color: var(--text-strong);
+}
+.notebook-search-replace button:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
 }
 .notebook-search button.search-count {
   min-width: 52px;
@@ -3575,6 +3710,16 @@ body.is-holding * {
   letter-spacing: 0.4px;
   text-transform: uppercase;
 }
+.output-card.stale pre,
+.output-card.stale .output-latex,
+.output-card.stale .output-image,
+.output-card.stale .output-scene,
+.output-card.stale .diagnostics {
+  opacity: 0.56;
+}
+.output-card.stale {
+  border-left: 2px solid var(--warn-border);
+}
 
 .cell-footer-meta {
   display: inline-flex;
@@ -3732,8 +3877,8 @@ body.is-holding * {
   display: flex;
   flex-direction: column;
   gap: 1px;
-  min-width: 172px;
-  max-height: 238px;
+  min-width: 240px;
+  max-height: 320px;
   overflow: auto;
   padding: 4px;
   border: 1px solid var(--border-modal);
@@ -3742,11 +3887,26 @@ body.is-holding * {
   box-shadow: var(--shadow-float);
   scrollbar-width: thin;
 }
+.kind-menu-filter {
+  padding: 4px 4px 6px;
+  position: sticky;
+  top: 0;
+  background: var(--bg-modal);
+}
+.kind-menu-filter input {
+  width: 100%;
+  padding: 6px 8px;
+  border: 1px solid var(--border-faint);
+  border-radius: 6px;
+  background: var(--bg-base);
+  color: var(--text-primary);
+  font: 500 10px var(--font-sans);
+}
 .cell-kind-menu button {
   display: flex;
   align-items: center;
   gap: 7px;
-  padding: 5px 7px;
+  padding: 6px 7px;
   border: 1px solid transparent;
   border-radius: var(--radius-xs);
   background: none;
@@ -3754,6 +3914,16 @@ body.is-holding * {
   font: 500 10px var(--font-sans);
   text-align: left;
   cursor: pointer;
+}
+.kind-menu-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.kind-menu-text small {
+  color: var(--text-hint);
+  font-size: 9px;
+  line-height: 1.3;
 }
 .cell-kind-menu button:hover {
   background: var(--bg-head-nested);
@@ -3777,6 +3947,46 @@ body.is-holding * {
   margin-top: 12px;
   padding-top: 12px;
   border-top: 1px solid var(--border-faint);
+}
+.starter-recents-first {
+  margin-top: 0;
+  padding-top: 0;
+  border-top: none;
+}
+.starter-more {
+  align-self: flex-start;
+  margin-top: 8px;
+  padding: 4px 8px;
+  border: 1px solid var(--border-faint);
+  border-radius: 6px;
+  background: none;
+  color: var(--text-muted);
+  font: 500 10px var(--font-sans);
+  cursor: pointer;
+}
+.starter-more:hover {
+  color: var(--text-strong);
+  border-color: var(--border-strong);
+}
+.side-label-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  cursor: pointer;
+}
+.side-label-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--text-hint);
+  font: 500 9px var(--font-sans);
+  letter-spacing: 0;
+  text-transform: none;
+}
+.recent-entry .outline-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .starter-recents .eyebrow {
   color: var(--text-hint);
@@ -3899,6 +4109,7 @@ body.is-holding * {
   .draft-banner,
   .starter-panel,
   .first-run-hint,
+  .statusbar,
   .toast-stack,
   .modal-backdrop,
   .sidebar-resizer {
@@ -3976,22 +4187,31 @@ body.is-holding * {
   border-bottom-color: transparent;
 }
 
-/* The header slides away after a few idle seconds and returns on activity.
-   Hidden means non-interactive, but keyboard focus still reveals it. */
+.text-preview {
+  margin: 0;
+  white-space: pre-wrap;
+  font: 14px/1.7 var(--font-serif), Georgia, serif;
+  color: var(--text-editor);
+}
+
+
+/* In reading mode the header fades after a few idle seconds and returns on
+   activity. It stays interactive so Run/type/menu remain reachable. */
 .cell-toolbar {
   transition:
     opacity 180ms ease,
     transform 180ms ease;
 }
 .cell-card.header-idle .cell-toolbar {
-  opacity: 0;
-  transform: translateY(-8px);
-  pointer-events: none;
+  opacity: 0.28;
 }
+.cell-card.header-idle .cell-toolbar:hover,
+.cell-card.header-idle .cell-toolbar:focus-within {
+  opacity: 1;
+}
+.cell-card.header-idle:hover .cell-toolbar,
 .cell-card.header-idle:focus-within .cell-toolbar {
   opacity: 1;
-  transform: none;
-  pointer-events: auto;
 }
 
 /* Input/Output segmented control, shown during an editing session. */

@@ -7,6 +7,14 @@ interface NotebookSearchProps {
   onQueryChange: (query: string) => void;
   matches: SearchMatch[];
   activeIndex: number;
+  caseSensitive: boolean;
+  onToggleCaseSensitive: () => void;
+  regex: boolean;
+  onToggleRegex: () => void;
+  replaceText: string;
+  onReplaceTextChange: (value: string) => void;
+  onReplace: () => void;
+  onReplaceAll: () => void;
   onNext: () => void;
   onPrevious: () => void;
   onSelect: (index: number) => void;
@@ -22,6 +30,14 @@ export function NotebookSearch({
   onQueryChange,
   matches,
   activeIndex,
+  caseSensitive,
+  onToggleCaseSensitive,
+  regex,
+  onToggleRegex,
+  replaceText,
+  onReplaceTextChange,
+  onReplace,
+  onReplaceAll,
   onNext,
   onPrevious,
   onSelect,
@@ -30,7 +46,8 @@ export function NotebookSearch({
 }: NotebookSearchProps) {
   const inputRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
-  const needleLength = query.trim().length;
+  const activeMatch = matches[activeIndex];
+  const needleLength = activeMatch?.length ?? query.trim().length;
   const windowStart = Math.max(
     0,
     Math.min(activeIndex - Math.floor(MAX_RESULTS / 2), matches.length - MAX_RESULTS),
@@ -50,6 +67,19 @@ export function NotebookSearch({
     node?.scrollIntoView({ block: 'nearest' });
   }, [activeIndex]);
 
+  const onSearchKeyDown = (event: React.KeyboardEvent<HTMLInputElement>) => {
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      if (event.shiftKey) {
+        onPrevious();
+      } else {
+        onNext();
+      }
+    } else if (event.key === 'Escape') {
+      onClose();
+    }
+  };
+
   return (
     <div className="notebook-search" role="search">
       <div className="notebook-search-row">
@@ -58,23 +88,32 @@ export function NotebookSearch({
           ref={inputRef}
           value={query}
           onChange={(event) => onQueryChange(event.target.value)}
-          onKeyDown={(event) => {
-            if (event.key === 'Enter') {
-              event.preventDefault();
-              if (event.shiftKey) {
-                onPrevious();
-              } else {
-                onNext();
-              }
-            } else if (event.key === 'Escape') {
-              onClose();
-            }
-          }}
+          onKeyDown={onSearchKeyDown}
           placeholder="Find in sources and outputs…"
           aria-label="Find in notebook"
           aria-activedescendant={matches[activeIndex] ? `search-result-${activeIndex}` : undefined}
           spellCheck={false}
         />
+        <button
+          type="button"
+          className={`search-toggle${caseSensitive ? ' on' : ''}`}
+          onClick={onToggleCaseSensitive}
+          title="Match case"
+          aria-label="Match case"
+          aria-pressed={caseSensitive}
+        >
+          Aa
+        </button>
+        <button
+          type="button"
+          className={`search-toggle${regex ? ' on' : ''}`}
+          onClick={onToggleRegex}
+          title="Use regular expression"
+          aria-label="Use regular expression"
+          aria-pressed={regex}
+        >
+          .*
+        </button>
         <button
           type="button"
           className="search-count"
@@ -116,14 +155,48 @@ export function NotebookSearch({
       </div>
 
       {query.trim() && (
+        <div className="notebook-search-replace">
+          <input
+            value={replaceText}
+            onChange={(event) => onReplaceTextChange(event.target.value)}
+            placeholder="Replace with…"
+            aria-label="Replace with"
+            spellCheck={false}
+          />
+          <button
+            type="button"
+            onClick={onReplace}
+            disabled={activeMatch?.field !== 'source'}
+            title={
+              activeMatch?.field === 'output'
+                ? 'Output text cannot be replaced'
+                : 'Replace the selected match'
+            }
+          >
+            Replace
+          </button>
+          <button type="button" onClick={onReplaceAll} disabled={matches.length === 0}>
+            All
+          </button>
+        </div>
+      )}
+
+      {query.trim() && (
         <div className="search-results" ref={listRef} role="listbox" aria-label="Search results">
           {matches.length === 0 && (
-            <p className="search-empty">No matches in sources or outputs.</p>
+            <p className="search-empty">
+              {regex
+                ? 'No matches (or the expression is not valid regex).'
+                : 'No matches in sources or outputs.'}
+            </p>
           )}
           {visibleMatches.map(({ match, index }) => {
             const before = match.preview.slice(0, match.previewIndex);
-            const hit = match.preview.slice(match.previewIndex, match.previewIndex + needleLength);
-            const after = match.preview.slice(match.previewIndex + needleLength);
+            const hit = match.preview.slice(
+              match.previewIndex,
+              match.previewIndex + (match.length || needleLength),
+            );
+            const after = match.preview.slice(match.previewIndex + (match.length || needleLength));
             return (
               <button
                 key={`${match.cellId}-${match.field}-${match.index}`}

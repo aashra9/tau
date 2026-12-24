@@ -483,7 +483,7 @@ A `.tau` file is UTF-8 JSON:
 }
 ```
 
-Cell kinds are `markdown`, `latex`, `sage`, `python`, and `lean`.
+Cell kinds are `text`, `markdown`, `latex`, `sage`, `python`, `macaulay2`, `polymake`, `oscar`, `z3`, `lean`, `dafny`, and `verilog`.
 
 When opening a file, Tau:
 

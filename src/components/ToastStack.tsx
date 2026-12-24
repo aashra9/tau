@@ -17,12 +17,14 @@ interface ToastItemProps {
 
 function ToastItem({ toast, onDismiss }: ToastItemProps) {
   useEffect(() => {
+    // Errors stay until dismissed so they are not missed.
+    if (toast.tone === 'error') return;
     const timer = window.setTimeout(() => onDismiss(toast.id), 6000);
     return () => window.clearTimeout(timer);
-  }, [toast.id, onDismiss]);
+  }, [toast.id, toast.tone, onDismiss]);
 
   return (
-    <div className={`toast ${toast.tone}`} role="status">
+    <div className={`toast ${toast.tone}`} role={toast.tone === 'error' ? 'alert' : 'status'}>
       <i
         className={
           toast.tone === 'error' ? 'dot red' : toast.tone === 'success' ? 'dot green' : 'dot'

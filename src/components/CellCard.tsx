@@ -33,20 +33,12 @@ import {
   type PointerEvent as ReactPointerEvent,
   useCallback,
   useEffect,
+  useMemo,
   useRef,
   useState,
 } from 'react';
 import { parseAnsi } from '../lib/ansi';
 import { CELL_KINDS, CELL_LABELS, cellEditorLabel } from '../lib/document';
-import {
-  continueMarkdownList,
-  type EditorEdit,
-  handleBackspacePair,
-  handleNewline,
-  handlePairKey,
-  indentSelection,
-  wrapInline,
-} from '../lib/editorAssist';
 import { cellToMarkdown } from '../lib/exportMarkdown';
 import { diagnosticOffset, parseLeanDiagnostics } from '../lib/lean';
 import { loadPreference, savePreference } from '../lib/preferences';
@@ -56,6 +48,7 @@ import { STORAGE_KEYS } from '../lib/storageKeys';
 import type { Cell, CellKind, CellLayout } from '../types';
 import { CellDisplays } from './CellDisplays';
 import { CellIcon } from './CellIcon';
+import { CodeEditor, type EditorHandle } from './CodeEditor';
 import { LatexPreview, MarkdownPreview } from './Previews';
 import type { SettingsTab } from './SettingsModal';
 
@@ -96,14 +89,14 @@ interface CellCardProps {
   onDropOn: (id: string, position: DropPosition) => void;
   onMoveBy: (id: string, direction: -1 | 1) => void;
   onMoveTo: (sourceId: string, targetId: string, position: DropPosition) => void;
-  onInsertAt: (id: string, where: 'above' | 'below') => void;
+  onInsertAt: (id: string, where: 'above' | 'below', kind?: CellKind) => void;
   onChangeLayout: (id: string, layout: CellLayout) => void;
   onDuplicate: (id: string) => void;
   onChangeKind: (id: string, kind: CellKind) => void;
   onClearOutput: (id: string) => void;
   onCopyText: (text: string, successMessage?: string) => void;
   onFocusCell: (id: string) => void;
-  registerEditor: (id: string, node: HTMLTextAreaElement | null) => void;
+  registerEditor: (id: string, node: EditorHandle | null) => void;
   registerCard: (id: string, node: HTMLElement | null) => void;
 }
 
@@ -179,13 +172,16 @@ function CellCardComponent({
   const [expandOutput, setExpandOutput] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [kindMenuOpen, setKindMenuOpen] = useState(false);
+  const [kindFilter, setKindFilter] = useState('');
   const [wrapOutput, setWrapOutput] = useState(() => loadPreference(STORAGE_KEYS.outputWrap, true));
   const [dropPosition, setDropPosition] = useState<DropPosition | null>(null);
   const [holding, setHolding] = useState(false);
   const cardRef = useRef<HTMLElement | null>(null);
+  const outputPreRef = useRef<HTMLPreElement | null>(null);
+  const stickToTailRef = useRef(true);
   const menuRef = useRef<HTMLDivElement>(null);
   const kindMenuRef = useRef<HTMLDivElement>(null);
-  const editorRef = useRef<HTMLTextAreaElement | null>(null);
+  const editorRef = useRef<EditorHandle | null>(null);
   const suppressClickRef = useRef(false);
   const holdRef = useRef<{
     pointerId: number;
@@ -203,16 +199,22 @@ function CellCardComponent({
     (executable || cell.kind === 'latex') && cell.output === undefined && !busy;
   // One pane at a time: `input` is the source editor, `output` is the result
   // (or the rendered preview for prose). The choice is persisted per block.
+  const textReadable = cell.kind === 'text';
   const hasOutputPane = cell.output !== undefined || previewable;
   const view = cell.view ?? (hasOutputPane ? 'output' : 'input');
-  const editorVisible = !readingMode && !collapsed && view === 'input';
-  const outputVisible = !collapsed && (readingMode || view === 'output') && hasOutputPane;
+  // Allow explicit editing even in reading mode (double-click / Enter-to-edit).
+  const editorVisible = (!readingMode || editing) && !collapsed && view === 'input';
+  // Text cells have no preview/output pane; in reading mode render their source as prose.
+  const readingText = textReadable && readingMode && !editing && !collapsed;
+  const outputVisible =
+    !collapsed &&
+    ((readingMode && !editing) || view === 'output') &&
+    (hasOutputPane || textReadable);
   const splitEligible = previewable && editorVisible && cell.layout !== 'stacked';
   const layoutIsSideBySide =
     cell.layout === 'side-by-side' ||
     (cell.layout === undefined && typeof window !== 'undefined' && window.innerWidth >= 1280);
   const lineCount = cell.source.split('\n').length;
-  const rows = Math.min(20, Math.max(4, lineCount + 1));
   const placeholder =
     cell.kind === 'text'
       ? 'Write plain text here…'
@@ -231,7 +233,12 @@ function CellCardComponent({
     /not found|no such file|command not found|executable|mathlib|olean|enoent|spawn|path/i.test(
       cell.output ?? '',
     );
-  const diagnostics = cell.kind === 'lean' && cell.output ? parseLeanDiagnostics(cell.output) : [];
+  const outputStale = runMark === 'changed' && cell.output !== undefined;
+  const diagnostics = useMemo(
+    () =>
+      cell.kind === 'lean' && cell.output && !outputStale ? parseLeanDiagnostics(cell.output) : [],
+    [cell.kind, cell.output, outputStale],
+  );
   const outputLines = cell.output ? cell.output.split('\n') : [];
   const outputLineCount = outputLines.length;
   const outputTruncated = !expandOutput && outputLineCount > OUTPUT_PREVIEW_LINES;
@@ -249,8 +256,25 @@ function CellCardComponent({
     [cell.id, registerCard],
   );
 
+  // While a cell streams, keep the output pinned to the tail unless the user
+  // scrolled up to read something.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: visibleOutput is the streaming trigger; the scroll target is read from the DOM.
+  useEffect(() => {
+    if (!busy) {
+      stickToTailRef.current = true;
+      return;
+    }
+    const pre = outputPreRef.current;
+    if (pre && stickToTailRef.current) pre.scrollTop = pre.scrollHeight;
+  }, [busy, visibleOutput]);
+
+  const handleOutputScroll = (event: React.UIEvent<HTMLPreElement>) => {
+    const element = event.currentTarget;
+    stickToTailRef.current = element.scrollHeight - element.scrollTop - element.clientHeight < 24;
+  };
+
   const setEditor = useCallback(
-    (node: HTMLTextAreaElement | null) => {
+    (node: EditorHandle | null) => {
       editorRef.current = node;
       registerEditor(cell.id, node);
     },
@@ -286,8 +310,13 @@ function CellCardComponent({
     if (menuOpen) menuRef.current?.querySelector<HTMLElement>('[role^="menuitem"]')?.focus();
   }, [menuOpen]);
   useEffect(() => {
-    if (kindMenuOpen)
-      kindMenuRef.current?.querySelector<HTMLElement>('[role^="menuitem"]')?.focus();
+    if (!kindMenuOpen) {
+      setKindFilter('');
+      return;
+    }
+    // The filter is the entry point; arrows move from it into the list.
+    const filter = kindMenuRef.current?.querySelector<HTMLInputElement>('.kind-menu-filter input');
+    (filter ?? kindMenuRef.current?.querySelector<HTMLElement>('[role^="menuitem"]'))?.focus();
   }, [kindMenuOpen]);
 
   useEffect(() => {
@@ -296,7 +325,7 @@ function CellCardComponent({
 
   /** Reveal the source editor and pin the header for an editing session. */
   const beginEditing = () => {
-    if (readingMode || collapsed) return;
+    if (collapsed) return;
     onEditingChange(cell.id, true);
     onViewChange(cell.id, 'input');
     window.requestAnimationFrame(() => editorRef.current?.focus());
@@ -321,18 +350,23 @@ function CellCardComponent({
     return () => document.removeEventListener('pointerdown', onPointerDown);
   }, [cell.id, cell.output, editing, onEditingChange, onViewChange, previewable]);
 
-  // The header slides away after a few idle seconds and returns on activity.
+  // In reading mode the header fades after a few idle seconds to reduce chrome,
+  // but stays interactive and returns on pointer/keyboard activity.
   const revealHeader = useCallback(() => {
     setHeaderIdle(false);
     if (idleTimerRef.current !== null) window.clearTimeout(idleTimerRef.current);
+    if (!readingMode) return;
     idleTimerRef.current = window.setTimeout(() => setHeaderIdle(true), 3000);
-  }, []);
+  }, [readingMode]);
   useEffect(() => {
     revealHeader();
     return () => {
       if (idleTimerRef.current !== null) window.clearTimeout(idleTimerRef.current);
     };
   }, [revealHeader]);
+  useEffect(() => {
+    if (!readingMode) setHeaderIdle(false);
+  }, [readingMode]);
 
   // A finished run reveals its result, unless the user is still editing.
   const previousBusy = useRef(busy);
@@ -343,99 +377,6 @@ function CellCardComponent({
       onViewChange(cell.id, 'output');
     }
   }, [busy, cell.id, cell.output, editing, onViewChange, previewable]);
-
-  const applyEdit = (edit: EditorEdit | null): boolean => {
-    if (!edit) return false;
-    if (edit.value !== cell.source) onSourceChange(cell.id, edit.value);
-    window.requestAnimationFrame(() => {
-      const editor = editorRef.current;
-      if (!editor) return;
-      editor.focus();
-      editor.setSelectionRange(edit.start, edit.end);
-    });
-    return true;
-  };
-
-  const handleKeyDown = (event: ReactKeyboardEvent<HTMLTextAreaElement>) => {
-    if (event.nativeEvent.isComposing) return;
-    const mod = event.metaKey || event.ctrlKey;
-    const modEnter = mod && event.key === 'Enter';
-    const shiftEnter = event.key === 'Enter' && event.shiftKey && !mod && !event.altKey;
-
-    if (modEnter || shiftEnter) {
-      if (executable) {
-        event.preventDefault();
-        onRun(cell);
-      } else if (cell.kind === 'latex') {
-        event.preventDefault();
-        onCompile(cell);
-      }
-      return;
-    }
-
-    const editor = event.currentTarget;
-    const state = {
-      value: cell.source,
-      start: editor.selectionStart,
-      end: editor.selectionEnd,
-    };
-
-    // Tab is captured for indentation, so Escape releases the editor and
-    // returns to the rendered pane when there is one.
-    if (event.key === 'Escape') {
-      editor.blur();
-      onEditingChange(cell.id, false);
-      if (hasOutputPane) onViewChange(cell.id, 'output');
-      return;
-    }
-
-    // Inline emphasis for Markdown prose.
-    if (
-      mod &&
-      !event.altKey &&
-      (event.key === 'b' || event.key === 'i') &&
-      cell.kind === 'markdown'
-    ) {
-      event.preventDefault();
-      applyEdit(wrapInline(state, event.key === 'b' ? '**' : '*'));
-      return;
-    }
-
-    if (event.key === 'Tab' && !mod && !event.altKey) {
-      event.preventDefault();
-      applyEdit(indentSelection(state, event.shiftKey));
-      return;
-    }
-
-    if (event.key === 'Enter' && !mod && !event.altKey && !event.shiftKey) {
-      const edit =
-        cell.kind === 'markdown' || cell.kind === 'text'
-          ? (continueMarkdownList(state) ?? handleNewline(state, cell.kind))
-          : handleNewline(state, cell.kind);
-      if (edit) {
-        event.preventDefault();
-        applyEdit(edit);
-      }
-      return;
-    }
-
-    if (event.key === 'Backspace') {
-      const edit = handleBackspacePair(state);
-      if (edit) {
-        event.preventDefault();
-        applyEdit(edit);
-      }
-      return;
-    }
-
-    if (event.key.length === 1 && !mod && !event.altKey) {
-      const edit = handlePairKey(state, event.key);
-      if (edit) {
-        event.preventDefault();
-        applyEdit(edit);
-      }
-    }
-  };
 
   const handleToolbarClick = (event: ReactMouseEvent<HTMLDivElement>) => {
     if (suppressClickRef.current) {
@@ -570,8 +511,7 @@ function CellCardComponent({
       const offset = diagnosticOffset(cell.source, line, column);
       editor.focus();
       editor.setSelectionRange(offset, offset);
-      const lineHeight = Number.parseFloat(getComputedStyle(editor).lineHeight) || 18;
-      editor.scrollTop = Math.max(0, (line - 3) * lineHeight);
+      editor.scrollToLine(line);
     };
 
     if (view !== 'input') {
@@ -708,22 +648,59 @@ function CellCardComponent({
                 aria-label="Cell type"
                 onKeyDown={navigateMenu}
               >
-                {CELL_KINDS.map((kind) => (
-                  <button
-                    key={kind}
-                    type="button"
-                    role="menuitemradio"
-                    aria-checked={kind === cell.kind}
-                    className={kind === cell.kind ? 'on' : ''}
-                    onClick={menuItem(() => onChangeKind(cell.id, kind))}
-                  >
-                    <span className={`kind-icon ${kind}`}>
-                      <CellIcon kind={kind} size={12} />
-                    </span>
-                    {CELL_LABELS[kind]}
-                    {kind === cell.kind && <Check size={11} className="kind-check" />}
-                  </button>
-                ))}
+                <div className="kind-menu-filter">
+                  <input
+                    value={kindFilter}
+                    onChange={(event) => setKindFilter(event.target.value)}
+                    placeholder="Filter types…"
+                    aria-label="Filter cell types"
+                    spellCheck={false}
+                  />
+                </div>
+                {CELL_KINDS.filter((kind) => {
+                  const q = kindFilter.trim().toLowerCase();
+                  if (!q) return true;
+                  const runtime = runtimeFor(kind);
+                  return (
+                    CELL_LABELS[kind].toLowerCase().includes(q) ||
+                    kind.includes(q) ||
+                    (runtime?.description.toLowerCase().includes(q) ?? false) ||
+                    (runtime?.keywords.toLowerCase().includes(q) ?? false)
+                  );
+                }).map((kind) => {
+                  const runtime = runtimeFor(kind);
+                  const description =
+                    kind === 'text'
+                      ? 'Plain notes'
+                      : kind === 'markdown'
+                        ? 'Formatted notes and math'
+                        : kind === 'latex'
+                          ? 'Compile to PDF'
+                          : runtime?.description;
+                  return (
+                    <button
+                      key={kind}
+                      type="button"
+                      role="menuitemradio"
+                      aria-checked={kind === cell.kind}
+                      className={kind === cell.kind ? 'on' : ''}
+                      onClick={() => {
+                        setKindMenuOpen(false);
+                        setKindFilter('');
+                        onChangeKind(cell.id, kind);
+                      }}
+                    >
+                      <span className={`kind-icon ${kind}`}>
+                        <CellIcon kind={kind} size={12} />
+                      </span>
+                      <span className="kind-menu-text">
+                        <span>{CELL_LABELS[kind]}</span>
+                        {description && <small>{description}</small>}
+                      </span>
+                      {kind === cell.kind && <Check size={11} className="kind-check" />}
+                    </button>
+                  );
+                })}
               </div>
             )}
           </div>
@@ -741,7 +718,7 @@ function CellCardComponent({
         </div>
 
         <div className="cell-actions">
-          {cell.status && (
+          {cell.status && runMark !== 'changed' && (
             <span
               className={`cell-status ${cell.status}`}
               title={
@@ -1045,17 +1022,23 @@ function CellCardComponent({
         <>
           {editorVisible && (
             <>
-              <textarea
+              <CodeEditor
                 ref={setEditor}
-                spellCheck={false}
                 value={cell.source}
-                onChange={(event) => onSourceChange(cell.id, event.target.value)}
-                onFocus={() => onFocusCell(cell.id)}
-                onKeyDown={handleKeyDown}
-                rows={rows}
-                className={`code-editor ${cell.kind}`}
-                placeholder={placeholder}
-                aria-label={`${CELL_LABELS[cell.kind]} cell source`}
+                kind={cell.kind}
+                placeholderText={placeholder}
+                ariaLabel={`${CELL_LABELS[cell.kind]} cell source`}
+                diagnostics={diagnostics}
+                onChange={(source) => onSourceChange(cell.id, source)}
+                onFocusCell={() => onFocusCell(cell.id)}
+                onSubmit={() => {
+                  if (executable) onRun(cell);
+                  else if (cell.kind === 'latex') onCompile(cell);
+                }}
+                onEscape={() => {
+                  onEditingChange(cell.id, false);
+                  if (hasOutputPane) onViewChange(cell.id, 'output');
+                }}
               />
 
               <div className="cell-footer">
@@ -1077,14 +1060,16 @@ function CellCardComponent({
             </>
           )}
 
-          {outputVisible && previewable && (
+          {outputVisible && (previewable || readingText) && (
             // biome-ignore lint/a11y/noStaticElementInteractions: double-click is a pointer shortcut; the header toggle is the keyboard path.
             <div className="preview-card nested" onDoubleClick={beginEditing}>
               <div className={`preview-content ${cell.kind}`}>
                 {cell.kind === 'latex' ? (
                   <LatexPreview source={cell.source} />
-                ) : (
+                ) : cell.kind === 'markdown' ? (
                   <MarkdownPreview source={cell.source} />
+                ) : (
+                  <p className="text-preview">{cell.source || ' '}</p>
                 )}
               </div>
             </div>
@@ -1092,7 +1077,10 @@ function CellCardComponent({
 
           {cell.output !== undefined && outputVisible && (
             // biome-ignore lint/a11y/noStaticElementInteractions: double-click is a pointer shortcut; the header toggle is the keyboard path.
-            <div className="output-card nested" onDoubleClick={beginEditing}>
+            <div
+              className={`output-card nested${outputStale ? ' stale' : ''}`}
+              onDoubleClick={beginEditing}
+            >
               <div className="output-tools">
                 {cell.fromPreviousSession && (
                   <span
@@ -1101,6 +1089,24 @@ function CellCardComponent({
                   >
                     previous session
                   </span>
+                )}
+                {outputStale && (
+                  <span
+                    className="output-origin"
+                    title="This output is from the previous run. Run the cell to refresh it."
+                  >
+                    from previous run
+                  </span>
+                )}
+                {cell.fromPreviousSession && (executable || cell.kind === 'latex') && (
+                  <button
+                    type="button"
+                    className="output-rerun"
+                    title="Rerun this cell"
+                    onClick={() => (cell.kind === 'latex' ? onCompile(cell) : onRun(cell))}
+                  >
+                    Rerun
+                  </button>
                 )}
                 <button
                   type="button"
@@ -1184,7 +1190,7 @@ function CellCardComponent({
                 </>
               ) : cell.output.trim() ? (
                 <>
-                  <pre className={outputClass}>
+                  <pre className={outputClass} ref={outputPreRef} onScroll={handleOutputScroll}>
                     {outputSpans.map((span, spanIndex) => (
                       <span
                         key={spanIndex}

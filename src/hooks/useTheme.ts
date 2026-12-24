@@ -1,14 +1,39 @@
 import { type Dispatch, type SetStateAction, useEffect, useState } from 'react';
-import { applyTheme, loadTheme, saveTheme, type Theme } from '../lib/theme';
+import {
+  applyTheme,
+  loadThemePreference,
+  resolveTheme,
+  saveTheme,
+  type ThemePreference,
+  watchSystemTheme,
+} from '../lib/theme';
 
-/** Theme state, persisted and applied to the document root. */
-export function useTheme(): [Theme, Dispatch<SetStateAction<Theme>>] {
-  const [theme, setTheme] = useState<Theme>(loadTheme);
+/** The resolved theme plus the stored preference and its setter. */
+export function useTheme(): {
+  preference: ThemePreference;
+  theme: 'dark' | 'light';
+  setPreference: Dispatch<SetStateAction<ThemePreference>>;
+} {
+  const [preference, setPreference] = useState<ThemePreference>(loadThemePreference);
+  const [theme, setTheme] = useState<'dark' | 'light'>(() => resolveTheme(preference));
 
+  // Follow the OS while the preference is `system`.
+  useEffect(() => {
+    if (preference !== 'system') return;
+    setTheme(resolveTheme('system'));
+    return watchSystemTheme(setTheme);
+  }, [preference]);
+
+  // Re-resolve when the preference changes, and persist it.
+  useEffect(() => {
+    setTheme(resolveTheme(preference));
+    saveTheme(preference);
+  }, [preference]);
+
+  // Applying on every resolved value keeps OS-driven changes in sync too.
   useEffect(() => {
     applyTheme(theme);
-    saveTheme(theme);
   }, [theme]);
 
-  return [theme, setTheme];
+  return { preference, theme, setPreference };
 }
