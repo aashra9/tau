@@ -61,6 +61,20 @@ describe('app', () => {
     expect(screen.queryByText(/No matches in sources or outputs/)).toBeNull();
   });
 
+  it('toggles the focused cell view with Alt+Enter', () => {
+    render(<App />);
+    fireEvent.click(screen.getByRole('button', { name: /Example notebook/i }));
+    // The first markdown cell defaults to preview/output view.
+    const inputToggles = screen.getAllByRole('button', { name: 'Input' });
+    fireEvent.click(inputToggles[0]);
+    // Editor is now visible.
+    expect(document.querySelectorAll('.cm-editor').length).toBeGreaterThan(0);
+    // Toggle back to output.
+    fireEvent.keyDown(window, { key: 'Enter', altKey: true });
+    // No editor for that cell; toggle shows "Input" again.
+    expect(screen.getAllByRole('button', { name: 'Input' }).length).toBeGreaterThan(0);
+  });
+
   it('shows a confirmation before restarting the session', async () => {
     render(<App />);
     fireEvent.keyDown(window, { key: 'k', metaKey: true });

@@ -37,6 +37,7 @@ import {
   useRef,
   useState,
 } from 'react';
+import { createPortal } from 'react-dom';
 import { parseAnsi } from '../lib/ansi';
 import { CELL_KINDS, CELL_LABELS, cellEditorLabel } from '../lib/document';
 import { cellToMarkdown } from '../lib/exportMarkdown';
@@ -181,6 +182,20 @@ function CellCardComponent({
   const stickToTailRef = useRef(true);
   const menuRef = useRef<HTMLDivElement>(null);
   const kindMenuRef = useRef<HTMLDivElement>(null);
+  const menuElRef = useRef<HTMLDivElement>(null);
+  const kindMenuElRef = useRef<HTMLDivElement>(null);
+  const [menuPos, setMenuPos] = useState<{
+    top: number;
+    left: number;
+    width: number;
+    maxHeight: number;
+  } | null>(null);
+  const [kindMenuPos, setKindMenuPos] = useState<{
+    top: number;
+    left: number;
+    width: number;
+    maxHeight: number;
+  } | null>(null);
   const editorRef = useRef<EditorHandle | null>(null);
   const suppressClickRef = useRef(false);
   const holdRef = useRef<{
@@ -221,7 +236,7 @@ function CellCardComponent({
       : cell.kind === 'markdown'
         ? 'Write Markdown here…'
         : 'Write your mathematics here…';
-  const statusDot = cell.status === 'ok' ? 'green' : cell.status === 'error' ? 'red' : '';
+
   const settingsTarget: SettingsTab =
     cell.kind === 'lean' || cell.kind === 'latex'
       ? cell.kind
@@ -281,11 +296,76 @@ function CellCardComponent({
     [cell.id, registerEditor],
   );
 
+  const updateKindMenuPos = useCallback(() => {
+    const anchor = kindMenuRef.current;
+    if (!anchor) return;
+    const rect = anchor.getBoundingClientRect();
+    const width = Math.min(280, window.innerWidth - 16);
+    const left = Math.max(8, Math.min(rect.left, window.innerWidth - width - 8));
+    const spaceBelow = window.innerHeight - rect.bottom - 8;
+    const spaceAbove = rect.top - 8;
+    const below = spaceBelow >= Math.min(260, spaceAbove) || spaceBelow >= spaceAbove;
+    const maxHeight = Math.max(160, Math.min(420, (below ? spaceBelow : spaceAbove) - 8));
+    const top = below ? rect.bottom + 6 : Math.max(8, rect.top - maxHeight - 6);
+    setKindMenuPos({ top, left, width, maxHeight });
+  }, []);
+
+  useEffect(() => {
+    if (!kindMenuOpen) {
+      setKindMenuPos(null);
+      return;
+    }
+    updateKindMenuPos();
+    window.addEventListener('resize', updateKindMenuPos);
+    window.addEventListener('scroll', updateKindMenuPos, true);
+    return () => {
+      window.removeEventListener('resize', updateKindMenuPos);
+      window.removeEventListener('scroll', updateKindMenuPos, true);
+    };
+  }, [kindMenuOpen, updateKindMenuPos]);
+
+  const updateMenuPos = useCallback(() => {
+    const anchor = menuRef.current;
+    if (!anchor) return;
+    const rect = anchor.getBoundingClientRect();
+    const width = 180;
+    const left = Math.max(8, Math.min(rect.right - width, window.innerWidth - width - 8));
+    const spaceBelow = window.innerHeight - rect.bottom - 8;
+    const spaceAbove = rect.top - 8;
+    const below = spaceBelow >= 220 || spaceBelow >= spaceAbove;
+    const maxHeight = Math.max(160, Math.min(420, (below ? spaceBelow : spaceAbove) - 8));
+    const top = below ? rect.bottom + 6 : Math.max(8, rect.top - maxHeight - 6);
+    setMenuPos({ top, left, width, maxHeight });
+  }, []);
+
+  useEffect(() => {
+    if (!menuOpen) {
+      setMenuPos(null);
+      return;
+    }
+    updateMenuPos();
+    window.addEventListener('resize', updateMenuPos);
+    window.addEventListener('scroll', updateMenuPos, true);
+    return () => {
+      window.removeEventListener('resize', updateMenuPos);
+      window.removeEventListener('scroll', updateMenuPos, true);
+    };
+  }, [menuOpen, updateMenuPos]);
+
   useEffect(() => {
     if (!menuOpen && !kindMenuOpen) return;
     const closeMenus = (event: PointerEvent) => {
-      if (!menuRef.current?.contains(event.target as Node)) setMenuOpen(false);
-      if (!kindMenuRef.current?.contains(event.target as Node)) setKindMenuOpen(false);
+      const target = event.target as Node;
+      if (menuOpen && !menuRef.current?.contains(target) && !menuElRef.current?.contains(target)) {
+        setMenuOpen(false);
+      }
+      if (
+        kindMenuOpen &&
+        !kindMenuRef.current?.contains(target) &&
+        !kindMenuElRef.current?.contains(target)
+      ) {
+        setKindMenuOpen(false);
+      }
     };
     const closeOnEscape = (event: KeyboardEvent) => {
       if (event.key !== 'Escape') return;
@@ -307,17 +387,20 @@ function CellCardComponent({
 
   // Move focus into an open menu, as the ARIA menu pattern expects.
   useEffect(() => {
-    if (menuOpen) menuRef.current?.querySelector<HTMLElement>('[role^="menuitem"]')?.focus();
-  }, [menuOpen]);
+    if (menuOpen && menuPos)
+      menuElRef.current?.querySelector<HTMLElement>('[role^="menuitem"]')?.focus();
+  }, [menuOpen, menuPos]);
   useEffect(() => {
     if (!kindMenuOpen) {
       setKindFilter('');
       return;
     }
+    if (!kindMenuPos) return;
     // The filter is the entry point; arrows move from it into the list.
-    const filter = kindMenuRef.current?.querySelector<HTMLInputElement>('.kind-menu-filter input');
-    (filter ?? kindMenuRef.current?.querySelector<HTMLElement>('[role^="menuitem"]'))?.focus();
-  }, [kindMenuOpen]);
+    const filter =
+      kindMenuElRef.current?.querySelector<HTMLInputElement>('.kind-menu-filter input');
+    (filter ?? kindMenuElRef.current?.querySelector<HTMLElement>('[role^="menuitem"]'))?.focus();
+  }, [kindMenuOpen, kindMenuPos]);
 
   useEffect(() => {
     savePreference(STORAGE_KEYS.outputWrap, wrapOutput);
@@ -335,6 +418,17 @@ function CellCardComponent({
   const endEditing = () => {
     onEditingChange(cell.id, false);
     if (hasOutputPane) onViewChange(cell.id, 'output');
+  };
+
+  /** Toggle between source and the rendered/output pane (⌥↵). */
+  const toggleView = () => {
+    if (view === 'output') {
+      beginEditing();
+      return;
+    }
+    if (!hasOutputPane) return;
+    onEditingChange(cell.id, false);
+    onViewChange(cell.id, 'output');
   };
 
   // Clicking outside the block ends the editing session, so the toggle is not
@@ -641,68 +735,78 @@ function CellCardComponent({
               <span className="cell-label">{cellEditorLabel(cell.kind)}</span>
               <ChevronDown size={11} className="kind-chevron" />
             </button>
-            {kindMenuOpen && (
-              <div
-                className="cell-kind-menu"
-                role="menu"
-                aria-label="Cell type"
-                onKeyDown={navigateMenu}
-              >
-                <div className="kind-menu-filter">
-                  <input
-                    value={kindFilter}
-                    onChange={(event) => setKindFilter(event.target.value)}
-                    placeholder="Filter types…"
-                    aria-label="Filter cell types"
-                    spellCheck={false}
-                  />
-                </div>
-                {CELL_KINDS.filter((kind) => {
-                  const q = kindFilter.trim().toLowerCase();
-                  if (!q) return true;
-                  const runtime = runtimeFor(kind);
-                  return (
-                    CELL_LABELS[kind].toLowerCase().includes(q) ||
-                    kind.includes(q) ||
-                    (runtime?.description.toLowerCase().includes(q) ?? false) ||
-                    (runtime?.keywords.toLowerCase().includes(q) ?? false)
-                  );
-                }).map((kind) => {
-                  const runtime = runtimeFor(kind);
-                  const description =
-                    kind === 'text'
-                      ? 'Plain notes'
-                      : kind === 'markdown'
-                        ? 'Formatted notes and math'
-                        : kind === 'latex'
-                          ? 'Compile to PDF'
-                          : runtime?.description;
-                  return (
-                    <button
-                      key={kind}
-                      type="button"
-                      role="menuitemradio"
-                      aria-checked={kind === cell.kind}
-                      className={kind === cell.kind ? 'on' : ''}
-                      onClick={() => {
-                        setKindMenuOpen(false);
-                        setKindFilter('');
-                        onChangeKind(cell.id, kind);
-                      }}
-                    >
-                      <span className={`kind-icon ${kind}`}>
-                        <CellIcon kind={kind} size={12} />
-                      </span>
-                      <span className="kind-menu-text">
-                        <span>{CELL_LABELS[kind]}</span>
-                        {description && <small>{description}</small>}
-                      </span>
-                      {kind === cell.kind && <Check size={11} className="kind-check" />}
-                    </button>
-                  );
-                })}
-              </div>
-            )}
+            {kindMenuOpen &&
+              kindMenuPos &&
+              createPortal(
+                <div
+                  ref={kindMenuElRef}
+                  className="cell-kind-menu"
+                  role="menu"
+                  aria-label="Cell type"
+                  style={{
+                    top: kindMenuPos.top,
+                    left: kindMenuPos.left,
+                    width: kindMenuPos.width,
+                    maxHeight: kindMenuPos.maxHeight,
+                  }}
+                  onKeyDown={navigateMenu}
+                >
+                  <div className="kind-menu-filter">
+                    <input
+                      value={kindFilter}
+                      onChange={(event) => setKindFilter(event.target.value)}
+                      placeholder="Filter types…"
+                      aria-label="Filter cell types"
+                      spellCheck={false}
+                    />
+                  </div>
+                  {CELL_KINDS.filter((kind) => {
+                    const q = kindFilter.trim().toLowerCase();
+                    if (!q) return true;
+                    const runtime = runtimeFor(kind);
+                    return (
+                      CELL_LABELS[kind].toLowerCase().includes(q) ||
+                      kind.includes(q) ||
+                      (runtime?.description.toLowerCase().includes(q) ?? false) ||
+                      (runtime?.keywords.toLowerCase().includes(q) ?? false)
+                    );
+                  }).map((kind) => {
+                    const runtime = runtimeFor(kind);
+                    const description =
+                      kind === 'text'
+                        ? 'Plain notes'
+                        : kind === 'markdown'
+                          ? 'Formatted notes and math'
+                          : kind === 'latex'
+                            ? 'Compile to PDF'
+                            : runtime?.description;
+                    return (
+                      <button
+                        key={kind}
+                        type="button"
+                        role="menuitemradio"
+                        aria-checked={kind === cell.kind}
+                        className={kind === cell.kind ? 'on' : ''}
+                        onClick={() => {
+                          setKindMenuOpen(false);
+                          setKindFilter('');
+                          onChangeKind(cell.id, kind);
+                        }}
+                      >
+                        <span className={`kind-icon ${kind}`}>
+                          <CellIcon kind={kind} size={12} />
+                        </span>
+                        <span className="kind-menu-text">
+                          <span>{CELL_LABELS[kind]}</span>
+                          {description && <small>{description}</small>}
+                        </span>
+                        {kind === cell.kind && <Check size={11} className="kind-check" />}
+                      </button>
+                    );
+                  })}
+                </div>,
+                document.body,
+              )}
           </div>
           <span className="cell-index">#{index + 1}</span>
           {previewable && (
@@ -809,24 +913,23 @@ function CellCardComponent({
             </button>
           )}
 
-          {(previewable || executable) && (editing || view === 'input') && (
-            <div className="view-toggle" role="group" aria-label="Preview pane">
-              <button
-                type="button"
-                aria-pressed={view === 'input'}
-                onClick={() => onViewChange(cell.id, 'input')}
-              >
-                Input
-              </button>
-              <button
-                type="button"
-                aria-pressed={view === 'output'}
-                disabled={!hasOutputPane}
-                onClick={() => onViewChange(cell.id, 'output')}
-              >
-                Output
-              </button>
-            </div>
+          {(previewable || executable || cell.kind === 'latex') && (
+            <button
+              type="button"
+              className={`view-chip${view === 'output' ? ' on' : ''}`}
+              aria-pressed={view === 'output'}
+              disabled={!hasOutputPane && !busy}
+              title={
+                !hasOutputPane && !busy
+                  ? 'Run to see output (⌥↵)'
+                  : view === 'output'
+                    ? 'Show input (⌥↵)'
+                    : 'Show output (⌥↵)'
+              }
+              onClick={toggleView}
+            >
+              {view === 'output' ? 'Input' : 'Output'}
+            </button>
           )}
 
           <button
@@ -838,19 +941,6 @@ function CellCardComponent({
           >
             <ClipboardCopy size={13} />
           </button>
-
-          {cell.output !== undefined && (
-            <button
-              type="button"
-              className={`output-chip${view === 'output' ? ' on' : ''}`}
-              onClick={() => onViewChange(cell.id, view === 'output' ? 'input' : 'output')}
-              aria-pressed={view === 'output'}
-              title={view === 'output' ? 'Show input' : 'Show output'}
-            >
-              <Terminal size={12} /> OUTPUT <i className={`dot ${statusDot}`} />
-              {view === 'output' ? <ChevronUp size={12} /> : <ChevronDown size={12} />}
-            </button>
-          )}
 
           {executable &&
             (busy ? (
@@ -898,122 +988,132 @@ function CellCardComponent({
             >
               <MoreHorizontal size={14} />
             </button>
-            {menuOpen && (
-              <div
-                className="cell-menu"
-                role="menu"
-                aria-label="Cell options"
-                onKeyDown={navigateMenu}
-              >
-                <button
-                  type="button"
-                  role="menuitem"
-                  disabled={busy || !canRunFromHere}
-                  onClick={menuItem(() => onRunFromHere(cell.id))}
+            {menuOpen &&
+              menuPos &&
+              createPortal(
+                <div
+                  ref={menuElRef}
+                  className="cell-menu"
+                  role="menu"
+                  aria-label="Cell options"
+                  style={{
+                    top: menuPos.top,
+                    left: menuPos.left,
+                    width: menuPos.width,
+                    maxHeight: menuPos.maxHeight,
+                  }}
+                  onKeyDown={navigateMenu}
                 >
-                  <Play size={13} /> Run from here
-                </button>
-                <button
-                  type="button"
-                  role="menuitem"
-                  disabled={busy || !canRunAbove}
-                  onClick={menuItem(() => onRunAbove(cell.id))}
-                >
-                  <Play size={13} /> Run above
-                </button>
-                <button
-                  type="button"
-                  role="menuitem"
-                  onClick={menuItem(() => onToggleCollapsed(cell.id))}
-                >
-                  {collapsed ? <ChevronRight size={13} /> : <ChevronDown size={13} />}
-                  {collapsed ? 'Expand cell' : 'Collapse cell'}
-                </button>
-                <div className="cell-menu-separator" role="separator" />
-                <button
-                  type="button"
-                  role="menuitem"
-                  disabled={index === 0}
-                  onClick={menuItem(() => onMoveBy(cell.id, -1))}
-                >
-                  <ArrowUp size={13} /> Move up
-                </button>
-                <button
-                  type="button"
-                  role="menuitem"
-                  disabled={index === total - 1}
-                  onClick={menuItem(() => onMoveBy(cell.id, 1))}
-                >
-                  <ArrowDown size={13} /> Move down
-                </button>
-                <div className="cell-menu-separator" role="separator" />
-                <button
-                  type="button"
-                  role="menuitem"
-                  onClick={menuItem(() => onInsertAt(cell.id, 'above'))}
-                >
-                  <Plus size={13} /> Insert above
-                </button>
-                <button
-                  type="button"
-                  role="menuitem"
-                  onClick={menuItem(() => onInsertAt(cell.id, 'below'))}
-                >
-                  <Plus size={13} /> Insert below
-                </button>
-                <div className="cell-menu-separator" role="separator" />
-                <button
-                  type="button"
-                  role="menuitem"
-                  onClick={menuItem(() => onDuplicate(cell.id))}
-                >
-                  <CopyPlus size={13} /> Duplicate
-                </button>
-                <button
-                  type="button"
-                  role="menuitem"
-                  onClick={menuItem(() => onCopyText(cell.source, 'Cell source copied'))}
-                >
-                  <ClipboardCopy size={13} /> Copy source
-                </button>
-                <button
-                  type="button"
-                  role="menuitem"
-                  onClick={menuItem(() =>
-                    onCopyText(cellToMarkdown(cell), 'Cell copied as Markdown'),
+                  <button
+                    type="button"
+                    role="menuitem"
+                    disabled={busy || !canRunFromHere}
+                    onClick={menuItem(() => onRunFromHere(cell.id))}
+                  >
+                    <Play size={13} /> Run from here
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    disabled={busy || !canRunAbove}
+                    onClick={menuItem(() => onRunAbove(cell.id))}
+                  >
+                    <Play size={13} /> Run above
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={menuItem(() => onToggleCollapsed(cell.id))}
+                  >
+                    {collapsed ? <ChevronRight size={13} /> : <ChevronDown size={13} />}
+                    {collapsed ? 'Expand cell' : 'Collapse cell'}
+                  </button>
+                  <div className="cell-menu-separator" role="separator" />
+                  <button
+                    type="button"
+                    role="menuitem"
+                    disabled={index === 0}
+                    onClick={menuItem(() => onMoveBy(cell.id, -1))}
+                  >
+                    <ArrowUp size={13} /> Move up
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    disabled={index === total - 1}
+                    onClick={menuItem(() => onMoveBy(cell.id, 1))}
+                  >
+                    <ArrowDown size={13} /> Move down
+                  </button>
+                  <div className="cell-menu-separator" role="separator" />
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={menuItem(() => onInsertAt(cell.id, 'above'))}
+                  >
+                    <Plus size={13} /> Insert above
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={menuItem(() => onInsertAt(cell.id, 'below'))}
+                  >
+                    <Plus size={13} /> Insert below
+                  </button>
+                  <div className="cell-menu-separator" role="separator" />
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={menuItem(() => onDuplicate(cell.id))}
+                  >
+                    <CopyPlus size={13} /> Duplicate
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={menuItem(() => onCopyText(cell.source, 'Cell source copied'))}
+                  >
+                    <ClipboardCopy size={13} /> Copy source
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={menuItem(() =>
+                      onCopyText(cellToMarkdown(cell), 'Cell copied as Markdown'),
+                    )}
+                  >
+                    <Braces size={13} /> Copy as Markdown
+                  </button>
+                  {cell.output !== undefined && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={menuItem(() => onCopyText(cell.output ?? '', 'Output copied'))}
+                    >
+                      <ClipboardCopy size={13} /> Copy output
+                    </button>
                   )}
-                >
-                  <Braces size={13} /> Copy as Markdown
-                </button>
-                {cell.output !== undefined && (
+                  {cell.output !== undefined && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={menuItem(() => onClearOutput(cell.id))}
+                    >
+                      <Terminal size={13} /> Clear output
+                    </button>
+                  )}
                   <button
                     type="button"
                     role="menuitem"
-                    onClick={menuItem(() => onCopyText(cell.output ?? '', 'Output copied'))}
+                    className="danger"
+                    disabled={total <= 1}
+                    onClick={menuItem(() => onDelete(cell.id))}
                   >
-                    <ClipboardCopy size={13} /> Copy output
+                    <Trash2 size={13} /> Delete
                   </button>
-                )}
-                {cell.output !== undefined && (
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onClick={menuItem(() => onClearOutput(cell.id))}
-                  >
-                    <Terminal size={13} /> Clear output
-                  </button>
-                )}
-                <button
-                  type="button"
-                  role="menuitem"
-                  className="danger"
-                  disabled={total <= 1}
-                  onClick={menuItem(() => onDelete(cell.id))}
-                >
-                  <Trash2 size={13} /> Delete
-                </button>
-              </div>
-            )}
+                </div>,
+                document.body,
+              )}
           </div>
         </div>
       </div>
@@ -1039,6 +1139,7 @@ function CellCardComponent({
                   onEditingChange(cell.id, false);
                   if (hasOutputPane) onViewChange(cell.id, 'output');
                 }}
+                onToggleView={toggleView}
               />
 
               <div className="cell-footer">
@@ -1078,7 +1179,7 @@ function CellCardComponent({
           {cell.output !== undefined && outputVisible && (
             // biome-ignore lint/a11y/noStaticElementInteractions: double-click is a pointer shortcut; the header toggle is the keyboard path.
             <div
-              className={`output-card nested${outputStale ? ' stale' : ''}`}
+              className={`output-card nested${outputStale ? ' stale' : ''}${cell.status === 'error' ? ' error' : ''}`}
               onDoubleClick={beginEditing}
             >
               <div className="output-tools">

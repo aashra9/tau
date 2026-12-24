@@ -7,6 +7,7 @@ import { check as checkForUpdate } from '@tauri-apps/plugin-updater';
 import {
   BookOpen,
   ClipboardCopy,
+  Code2,
   Command,
   Download,
   ExternalLink,
@@ -259,14 +260,7 @@ export default function App() {
     total: number;
     label: string;
   } | null>(null);
-  const [runtimesCollapsed, setRuntimesCollapsed] = useState(() =>
-    loadPreference(STORAGE_KEYS.runtimesCollapsed, false),
-  );
-  // Collapse the runtime list automatically once tools are detected, unless
-  // the user already expressed a preference on a previous launch.
-  const runtimesPrefExplicitRef = useRef(
-    loadPreference<boolean | null>(STORAGE_KEYS.runtimesCollapsed, null) !== null,
-  );
+
   const [editorFontSize, setEditorFontSize] = useState(() => {
     const stored = loadPreference<number>(STORAGE_KEYS.editorFontSize, 12);
     return Math.min(22, Math.max(9, stored));
@@ -343,6 +337,24 @@ export default function App() {
   const changeCellEditing = useCallback((id: string, editing: boolean) => {
     setEditingCellId((current) => (editing ? id : current === id ? null : current));
   }, []);
+
+  const toggleFocusedView = useCallback(() => {
+    const id = focusedCellRef.current ?? activeCellId;
+    if (!id) return;
+    const cell = docRef.current.cells.find((entry) => entry.id === id);
+    if (!cell) return;
+    const previewable = cell.kind === 'markdown' || cell.kind === 'latex';
+    const hasOutputPane = cell.output !== undefined || previewable;
+    const current = cell.view ?? (hasOutputPane ? 'output' : 'input');
+    if (current === 'output') {
+      changeCellEditing(id, true);
+      changeCellView(id, 'input');
+      window.requestAnimationFrame(() => editorsRef.current.get(id)?.focus());
+    } else if (hasOutputPane) {
+      changeCellEditing(id, false);
+      changeCellView(id, 'output');
+    }
+  }, [activeCellId, changeCellEditing, changeCellView]);
 
   // One listener for every run: registering a listener per run meant each
   // event was delivered once per concurrently running cell.
@@ -520,11 +532,7 @@ export default function App() {
   useEffect(() => {
     savePreference(STORAGE_KEYS.lastCellKind, lastCellKind);
   }, [lastCellKind]);
-  useEffect(() => {
-    // Only persist a choice that was made (explicitly or by auto-collapse).
-    if (!runtimesPrefExplicitRef.current) return;
-    savePreference(STORAGE_KEYS.runtimesCollapsed, runtimesCollapsed);
-  }, [runtimesCollapsed]);
+
   useEffect(() => {
     document.documentElement.style.setProperty('--editor-font-size', `${editorFontSize}px`);
     savePreference(STORAGE_KEYS.editorFontSize, editorFontSize);
@@ -747,6 +755,7 @@ export default function App() {
       runIdsRef.current.set(id, runId);
       const startedAt = performance.now();
       beginBusy(id);
+      changeCellView(id, 'output');
       patchCell(id, {
         status: 'running',
         output: 'Running locally…',
@@ -946,6 +955,7 @@ export default function App() {
     },
     [
       beginBusy,
+      changeCellView,
       discardStreamOutput,
       endBusy,
       markRunSource,
@@ -1113,6 +1123,7 @@ export default function App() {
       const runId = uid();
       runIdsRef.current.set(id, runId);
       beginBusy(id);
+      changeCellView(id, 'output');
       patchCell(id, { status: 'running', output: 'Compiling LaTeX…' });
       setNotice({ message: 'Compiling cell PDF…', tone: 'info' });
       try {
@@ -1170,6 +1181,7 @@ export default function App() {
     },
     [
       beginBusy,
+      changeCellView,
       endBusy,
       openSettings,
       patchCell,
@@ -2274,6 +2286,15 @@ export default function App() {
           event.preventDefault();
           runAndAdvance();
         }
+      } else if (
+        event.key === 'Enter' &&
+        event.altKey &&
+        !event.metaKey &&
+        !event.ctrlKey &&
+        !event.shiftKey
+      ) {
+        event.preventDefault();
+        toggleFocusedView();
       } else if (event.altKey && (event.key === 'ArrowUp' || event.key === 'ArrowDown')) {
         const id = focusedCellRef.current;
         if (id) {
@@ -2315,6 +2336,7 @@ export default function App() {
     showSettings,
     showShortcuts,
     stepSearch,
+    toggleFocusedView,
     undo,
   ]);
 
@@ -2339,13 +2361,6 @@ export default function App() {
   const hasLatex = doc.cells.some((cell) => cell.kind === 'latex');
   const runnableCount = doc.cells.filter(isRunnableCell).length;
   const readyRuntimes = runtimes.filter((runtime) => runtime.available).length;
-  useEffect(() => {
-    if (runtimesPrefExplicitRef.current) return;
-    runtimesPrefExplicitRef.current = true;
-    if (readyRuntimes >= runtimes.length - 1 && runtimes.length > 2) {
-      setRuntimesCollapsed(true);
-    }
-  }, [readyRuntimes, runtimes.length]);
   const outlineCells = useMemo(
     () =>
       doc.cells
@@ -2725,6 +2740,14 @@ export default function App() {
           run: () => setReadingMode((value) => !value),
         },
         {
+          id: 'toggle-view',
+          label: 'Toggle input / output for focused cell',
+          group: 'View',
+          hint: '⌥↵',
+          icon: <Code2 size={13} />,
+          run: toggleFocusedView,
+        },
+        {
           id: 'density',
           label: density === 'compact' ? 'Use comfortable spacing' : 'Use compact spacing',
           group: 'View',
@@ -2786,12 +2809,6 @@ export default function App() {
         onAddCell={() => addCell()}
         onAddCellOfKind={(kind) => addCell(kind)}
         lastCellKind={lastCellKind}
-        runtimes={runtimes}
-        runtimesCollapsed={runtimesCollapsed}
-        onToggleRuntimesCollapsed={() => {
-          runtimesPrefExplicitRef.current = true;
-          setRuntimesCollapsed((value) => !value);
-        }}
         onOpenSettings={(tab) => openSettings(tab)}
         outlineFilter={outlineFilter}
         onOutlineFilterChange={setOutlineFilter}

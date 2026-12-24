@@ -5,7 +5,7 @@ import { CommandPalette } from '../../src/components/CommandPalette';
 import { parseScene3d } from '../../src/components/Scene3d';
 import { SettingsModal } from '../../src/components/SettingsModal';
 import { ToastStack } from '../../src/components/ToastStack';
-import { DEFAULT_SETTINGS, SCENE_DISPLAY_MIME } from '../../src/lib/document';
+import { CELL_KINDS, DEFAULT_SETTINGS, SCENE_DISPLAY_MIME } from '../../src/lib/document';
 import type { RunMark } from '../../src/lib/runState';
 import type { Cell } from '../../src/types';
 
@@ -114,6 +114,72 @@ describe('settings', () => {
     expect(screen.getByText('Python 3.14.5')).toBeTruthy();
     fireEvent.click(screen.getByRole('tab', { name: 'Lean 4' }));
     expect(screen.getByText('Lean 4.20.0')).toBeTruthy();
+  });
+});
+
+describe('cell menus', () => {
+  it('renders kind and options menus outside the cell slot with all items', async () => {
+    const cell: Cell = { id: 'c1', kind: 'python', source: 'print(1)', output: '1' };
+    const noop = vi.fn();
+    const { container } = render(
+      <div className="cell-slot">
+        <CellCard
+          cell={cell}
+          index={0}
+          total={1}
+          busy={false}
+          runMark="idle"
+          stale={false}
+          dragging={false}
+          active={true}
+          readingMode={false}
+          trusted={true}
+          editing={false}
+          onEditingChange={noop}
+          onViewChange={noop}
+          collapsed={false}
+          canRunFromHere={true}
+          canRunAbove={false}
+          onSourceChange={noop}
+          onRun={noop}
+          onCancel={noop}
+          onCompile={noop}
+          onRunFromHere={noop}
+          onRunAbove={noop}
+          onOpenSettings={noop}
+          onToggleCollapsed={noop}
+          onDelete={noop}
+          onDragStart={noop}
+          onDragEnd={noop}
+          onDropOn={noop}
+          onMoveBy={noop}
+          onMoveTo={noop}
+          onInsertAt={noop}
+          onChangeLayout={noop}
+          onDuplicate={noop}
+          onChangeKind={noop}
+          onClearOutput={noop}
+          onCopyText={noop}
+          onFocusCell={noop}
+          registerEditor={noop}
+          registerCard={noop}
+        />
+      </div>,
+    );
+
+    const slot = container.querySelector('.cell-slot');
+    expect(slot).toBeTruthy();
+
+    fireEvent.click(screen.getByTitle('Change cell type'));
+    const kindMenu = await screen.findByRole('menu', { name: 'Cell type' });
+    expect(slot?.contains(kindMenu)).toBe(false);
+    expect(kindMenu.querySelectorAll('[role="menuitemradio"]').length).toBe(CELL_KINDS.length);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Cell options' }));
+    const optionsMenu = await screen.findByRole('menu', { name: 'Cell options' });
+    expect(slot?.contains(optionsMenu)).toBe(false);
+    expect(screen.getByRole('menuitem', { name: /Run from here/i })).toBeTruthy();
+    expect(screen.getByRole('menuitem', { name: /Delete/i })).toBeTruthy();
   });
 });
 
@@ -320,11 +386,132 @@ describe('cell displays', () => {
       expect(onEditingChange).toHaveBeenCalledWith('p', true);
     });
 
-    it('shows the editor and the pane toggle when the stored view is input', () => {
+    it('shows the editor and a toggle to output when the stored view is input', () => {
       renderCell({ id: 'p', kind: 'markdown', source: 'text', view: 'input' });
       expect(screen.getByRole('textbox')).toBeTruthy();
-      expect(screen.getByRole('button', { name: 'Input' })).toBeTruthy();
       expect(screen.getByRole('button', { name: 'Output' })).toBeTruthy();
+      expect(screen.queryByRole('button', { name: 'Input' })).toBeNull();
+    });
+
+    it('toggles from output back to input and enters editing', () => {
+      const onViewChange = vi.fn();
+      const onEditingChange = vi.fn();
+      renderCell(
+        { id: 'p', kind: 'markdown', source: '# Hello', view: 'output' },
+        { onViewChange, onEditingChange },
+      );
+      fireEvent.click(screen.getByRole('button', { name: 'Input' }));
+      expect(onViewChange).toHaveBeenCalledWith('p', 'input');
+      expect(onEditingChange).toHaveBeenCalledWith('p', true);
+    });
+
+    it('reveals the editor from reading mode when Input is clicked', () => {
+      const onViewChange = vi.fn();
+      const onEditingChange = vi.fn();
+      renderCell(
+        { id: 'p', kind: 'markdown', source: '# Hello', view: 'output' },
+        { onViewChange, onEditingChange, readingMode: true },
+      );
+      expect(screen.queryByRole('textbox')).toBeNull();
+      fireEvent.click(screen.getByRole('button', { name: 'Input' }));
+      expect(onViewChange).toHaveBeenCalledWith('p', 'input');
+      expect(onEditingChange).toHaveBeenCalledWith('p', true);
+    });
+
+    it('switches to output when a run finishes', () => {
+      const onViewChange = vi.fn();
+      const base = {
+        id: 'c1',
+        kind: 'python' as const,
+        source: 'print(1)',
+        output: '1',
+        view: 'input' as const,
+      };
+      const { rerender } = render(
+        <CellCard
+          cell={base}
+          index={0}
+          total={1}
+          busy={true}
+          runMark="ok"
+          dragging={false}
+          active={false}
+          readingMode={false}
+          trusted={true}
+          editing={false}
+          onEditingChange={vi.fn()}
+          onViewChange={onViewChange}
+          collapsed={false}
+          canRunFromHere={false}
+          canRunAbove={false}
+          onSourceChange={vi.fn()}
+          onRun={vi.fn()}
+          onCancel={vi.fn()}
+          onCompile={vi.fn()}
+          onRunFromHere={vi.fn()}
+          onRunAbove={vi.fn()}
+          onOpenSettings={vi.fn()}
+          onToggleCollapsed={vi.fn()}
+          onDelete={vi.fn()}
+          onDragStart={vi.fn()}
+          onDragEnd={vi.fn()}
+          onDropOn={vi.fn()}
+          onMoveBy={vi.fn()}
+          onMoveTo={vi.fn()}
+          onInsertAt={vi.fn()}
+          onChangeLayout={vi.fn()}
+          onDuplicate={vi.fn()}
+          onChangeKind={vi.fn()}
+          onClearOutput={vi.fn()}
+          onCopyText={vi.fn()}
+          onFocusCell={vi.fn()}
+          registerEditor={vi.fn()}
+          registerCard={vi.fn()}
+        />,
+      );
+      rerender(
+        <CellCard
+          cell={{ ...base, output: '1\n' }}
+          index={0}
+          total={1}
+          busy={false}
+          runMark="ok"
+          dragging={false}
+          active={false}
+          readingMode={false}
+          trusted={true}
+          editing={false}
+          onEditingChange={vi.fn()}
+          onViewChange={onViewChange}
+          collapsed={false}
+          canRunFromHere={false}
+          canRunAbove={false}
+          onSourceChange={vi.fn()}
+          onRun={vi.fn()}
+          onCancel={vi.fn()}
+          onCompile={vi.fn()}
+          onRunFromHere={vi.fn()}
+          onRunAbove={vi.fn()}
+          onOpenSettings={vi.fn()}
+          onToggleCollapsed={vi.fn()}
+          onDelete={vi.fn()}
+          onDragStart={vi.fn()}
+          onDragEnd={vi.fn()}
+          onDropOn={vi.fn()}
+          onMoveBy={vi.fn()}
+          onMoveTo={vi.fn()}
+          onInsertAt={vi.fn()}
+          onChangeLayout={vi.fn()}
+          onDuplicate={vi.fn()}
+          onChangeKind={vi.fn()}
+          onClearOutput={vi.fn()}
+          onCopyText={vi.fn()}
+          onFocusCell={vi.fn()}
+          registerEditor={vi.fn()}
+          registerCard={vi.fn()}
+        />,
+      );
+      expect(onViewChange).toHaveBeenCalledWith('c1', 'output');
     });
 
     it('keeps prose rendered in reading mode', () => {

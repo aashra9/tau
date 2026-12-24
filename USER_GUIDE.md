@@ -47,7 +47,7 @@ which lean
 which pdflatex
 ```
 
-Missing optional runtimes are fine. Tau still works for Text, Markdown, and LaTeX preview; the runtime rows in the left pane simply show them as missing.
+Missing optional runtimes are fine. Tau still works for Text, Markdown, and LaTeX preview; the footer shows how many runtimes are ready, and **Settings → Runtimes** shows which ones are detected.
 
 ---
 
@@ -61,7 +61,7 @@ The macOS build is distributed for free through GitHub Releases. It is unsigned 
 - **System Settings → Privacy & Security → Open Anyway**, or
 - `xattr -dr com.apple.quarantine /Applications/Tau.app`
 
-Use **⌘K → Check for updates** (or the left pane) to install newer versions. Updates are signed with a free Tauri updater key, so no Apple enrollment is needed.
+Use **⌘K → Check for updates** (or **Check for updates** in the left pane) to install newer versions. Updates are signed with a free Tauri updater key, so no Apple enrollment is needed.
 
 ### Development mode
 
@@ -129,9 +129,9 @@ npm run build       # frontend production build
 ## 3. First launch
 
 1. Start Tau with `npm run tauri dev`.
-2. Open **Settings** from the left pane (or click any runtime row).
+2. Open **Settings** from the left pane.
 3. Set the executable paths for the runtimes you use. For Mathlib, also set the **Lean project directory** with the folder button or by typing the path. The line below the field shows whether Tau is in **Core Lean mode** or using a **Lake project**, and whether Mathlib was detected.
-4. Close Settings. The runtime rows in the left pane update automatically.
+4. Close Settings. The footer and **Settings → Runtimes** update automatically.
 5. Start from the **Start with** panel (proof sketch, calculation, ideal, polytope, Oscar, SMT solver, verified method, hardware simulation, script, notes), load the **Example notebook**, or type in the first cell. Then use **Run** for SageMath/Python/Macaulay2/Polymake/Oscar/Z3/Dafny/Verilog/Lean or **Compile** for LaTeX.
 6. Save with **Save** or `⌘S`.
 
@@ -143,7 +143,7 @@ Runtime settings are remembered on this device.
 
 Tau uses a docked left pane and one broad notebook column:
 
-- **Left pane** — the Tau brand, **Add cell**, runtime status (each row opens Settings), a filterable cell outline, view toggles (reading mode, cell spacing), and workspace actions (new document, light/dark mode, Settings). It stays fixed to the left edge while the notebook scrolls, and can be collapsed to an icon rail or resized by dragging its right edge.
+- **Left pane** — the Tau brand, **Add cell**, a filterable cell outline, view toggles (reading mode, cell spacing), recent notebooks, and workspace actions (new notebook, theme, Settings, updates). It stays fixed to the left edge while the notebook scrolls, and can be collapsed to an icon rail or resized by dragging its right edge.
 - **Top bar** — editable document title, cell count, save state, and document actions (command palette, find, shortcut sheet, Save, Open, Undo/Redo, Run all/Stop all, Export `.tex`, Compile PDF, Open PDF). On narrow windows the action labels collapse to icons.
 - **Cells** — every cell is stacked vertically and uses the full notebook width. Each cell has a compact header, editor, preview, and output.
 
@@ -382,9 +382,13 @@ cd /path/to/your/project
 lake build
 ```
 
+### Input, output, and the document flow
+
+Cells read as one continuous math notebook: prose and LaTeX render in place, and code cells show their source or their result. Use the **Input / Output** toggle (or `⌥↵`) on a code, Markdown, or LaTeX cell to swap between source and result. Running or compiling a cell shows its result in place; you can toggle back to the source at any time (double-clicking a rendered result also opens the editor).
+
 ### Output panel
 
-Each executable cell has its own output card showing stdout and stderr, the run state, and a copy button. Output is streamed while the cell runs, and the elapsed timer updates live. Outputs are stored with the document when you save; restored outputs are marked **previous session** until the cell runs again. If a run times out, the output explains that the process was stopped.
+Each executable cell shows stdout and stderr, rich displays (plots, LaTeX, 3D scenes), the run state, and a copy button. Output is streamed while the cell runs, and the elapsed timer updates live. Outputs are stored with the document when you save; restored outputs are marked **previous session** until the cell runs again. If a run times out, the output explains that the process was stopped.
 
 Output tools: copy, toggle line wrapping, expand/collapse long output, and clear. In the header, **Changed** means the cell was edited since its last run, and **Stale** means an earlier cell in the same session changed after this one ran. **Restart session** in the status bar clears Python, SageMath, Macaulay2, Polymake, Oscar, Z3, and Lean memory. The command palette also offers **Restart <runtime> session** to reset just one runtime.
 
@@ -392,7 +396,7 @@ Output tools: copy, toggle line wrapping, expand/collapse long output, and clear
 
 ## 6. Settings
 
-Open Settings from **Runtime settings** in the left pane. Each runtime has its own tab (SageMath, Python, Macaulay2, Polymake, Oscar, Z3, Lean, Dafny, Verilog), followed by LaTeX and Advanced. Clicking a runtime row in the left pane opens that runtime's tab.
+Open Settings from **Runtime settings** in the left pane. Each runtime has its own tab (SageMath, Python, Macaulay2, Polymake, Oscar, Z3, Lean, Dafny, Verilog), followed by LaTeX and Advanced.
 
 | Setting | Meaning | Examples |
 | --- | --- | --- |

@@ -64,6 +64,8 @@ interface CodeEditorProps {
   onSubmit: () => void;
   /** Escape: leave the editor for the rendered pane. */
   onEscape: () => void;
+  /** Alt+Enter: toggle between source and output. */
+  onToggleView?: () => void;
 }
 
 /** Tau's syntax colors, drawn from the theme tokens so both themes work. */
@@ -160,6 +162,7 @@ export const CodeEditor = forwardRef<EditorHandle, CodeEditorProps>(function Cod
     onFocusCell,
     onSubmit,
     onEscape,
+    onToggleView,
   },
   ref,
 ) {
@@ -172,11 +175,13 @@ export const CodeEditor = forwardRef<EditorHandle, CodeEditorProps>(function Cod
   const onFocusCellRef = useRef(onFocusCell);
   const onSubmitRef = useRef(onSubmit);
   const onEscapeRef = useRef(onEscape);
+  const onToggleViewRef = useRef(onToggleView);
   const kindRef = useRef(kind);
   onChangeRef.current = onChange;
   onFocusCellRef.current = onFocusCell;
   onSubmitRef.current = onSubmit;
   onEscapeRef.current = onEscape;
+  onToggleViewRef.current = onToggleView;
   kindRef.current = kind;
 
   useImperativeHandle(ref, () => ({

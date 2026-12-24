@@ -27,6 +27,7 @@ const GROUPS: ReadonlyArray<ShortcutGroup> = [
     items: [
       { keys: '⇧↵', label: 'Run or compile the focused cell' },
       { keys: '⌘↵', label: 'Run or compile and advance to next cell' },
+      { keys: '⌥↵', label: 'Toggle input and output for the focused cell' },
       { keys: '⌥⌘N', label: 'Add a cell below (same type as last)' },
       { keys: '⇧⌥⌘N', label: 'Add a cell above (same type as last)' },
       { keys: 'Tab / ⇧Tab', label: 'Indent or outdent in the editor' },

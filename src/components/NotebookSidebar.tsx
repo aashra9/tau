@@ -1,7 +1,6 @@
 import {
   BookOpen,
   ChevronDown,
-  ChevronRight,
   FilePlus2,
   History,
   Moon,
@@ -14,11 +13,18 @@ import {
   Settings2,
   Sun,
 } from 'lucide-react';
-import { type PointerEvent as ReactPointerEvent, useEffect, useRef, useState } from 'react';
+import {
+  type KeyboardEvent as ReactKeyboardEvent,
+  type PointerEvent as ReactPointerEvent,
+  useEffect,
+  useRef,
+  useState,
+} from 'react';
+import { createPortal } from 'react-dom';
 import { baseName, CELL_KINDS, CELL_LABELS } from '../lib/document';
 import type { RecentDocument } from '../lib/recentDocs';
 import { cellRunMark, runMarkLabel } from '../lib/runState';
-import type { RuntimeBadge } from '../lib/runtimes';
+
 import type { Theme, ThemePreference } from '../lib/theme';
 import type { Cell, CellKind } from '../types';
 import { CellIcon } from './CellIcon';
@@ -38,9 +44,7 @@ interface NotebookSidebarProps {
   onAddCell: () => void;
   onAddCellOfKind: (kind: CellKind) => void;
   lastCellKind: CellKind;
-  runtimes: RuntimeBadge[];
-  runtimesCollapsed: boolean;
-  onToggleRuntimesCollapsed: () => void;
+
   onOpenSettings: (tab?: SettingsTab) => void;
   outlineFilter: string;
   onOutlineFilterChange: (value: string) => void;
@@ -77,9 +81,7 @@ export function NotebookSidebar({
   onAddCell,
   onAddCellOfKind,
   lastCellKind,
-  runtimes,
-  runtimesCollapsed,
-  onToggleRuntimesCollapsed,
+
   onOpenSettings,
   outlineFilter,
   onOutlineFilterChange,
@@ -102,16 +104,51 @@ export function NotebookSidebar({
   onCheckForUpdates,
   onShowShortcuts,
 }: NotebookSidebarProps) {
-  const readyRuntimes = runtimes.filter((runtime) => runtime.available).length;
   const [addKindOpen, setAddKindOpen] = useState(false);
   const addKindRef = useRef<HTMLDivElement>(null);
+  const addKindMenuRef = useRef<HTMLDivElement>(null);
+  const [addKindPos, setAddKindPos] = useState<{ top: number; left: number; width: number } | null>(
+    null,
+  );
+
+  useEffect(() => {
+    if (collapsed) setAddKindOpen(false);
+  }, [collapsed]);
+
+  useEffect(() => {
+    if (!addKindOpen) return;
+    const update = () => {
+      const anchor = addKindRef.current;
+      if (!anchor) return;
+      const rect = anchor.getBoundingClientRect();
+      const width = 220;
+      const left = Math.max(8, Math.min(rect.right - width, window.innerWidth - width - 8));
+      const maxHeight = Math.min(420, window.innerHeight - 16);
+      const top = Math.min(rect.bottom + 6, Math.max(8, window.innerHeight - maxHeight - 8));
+      setAddKindPos({ top, left, width });
+    };
+    update();
+    window.addEventListener('resize', update);
+    window.addEventListener('scroll', update, true);
+    return () => {
+      window.removeEventListener('resize', update);
+      window.removeEventListener('scroll', update, true);
+    };
+  }, [addKindOpen]);
+
   useEffect(() => {
     if (!addKindOpen) return;
     const close = (event: PointerEvent) => {
-      if (!addKindRef.current?.contains(event.target as Node)) setAddKindOpen(false);
+      const target = event.target as Node;
+      if (addKindRef.current?.contains(target)) return;
+      if (addKindMenuRef.current?.contains(target)) return;
+      setAddKindOpen(false);
     };
     const closeOnEscape = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setAddKindOpen(false);
+      if (event.key === 'Escape') {
+        setAddKindOpen(false);
+        addKindRef.current?.querySelector<HTMLElement>('button')?.focus();
+      }
     };
     document.addEventListener('pointerdown', close);
     document.addEventListener('keydown', closeOnEscape);
@@ -120,6 +157,28 @@ export function NotebookSidebar({
       document.removeEventListener('keydown', closeOnEscape);
     };
   }, [addKindOpen]);
+
+  useEffect(() => {
+    if (!addKindOpen || !addKindPos) return;
+    addKindMenuRef.current?.querySelector<HTMLElement>('[role="menuitem"]')?.focus();
+  }, [addKindOpen, addKindPos]);
+
+  const navigateAddKindMenu = (event: ReactKeyboardEvent<HTMLElement>) => {
+    const items = Array.from(
+      event.currentTarget.querySelectorAll<HTMLElement>('[role="menuitem"]:not([disabled])'),
+    );
+    if (items.length === 0) return;
+    const current = items.indexOf(document.activeElement as HTMLElement);
+    let next: number | null = null;
+    if (event.key === 'ArrowDown') next = current < 0 ? 0 : (current + 1) % items.length;
+    else if (event.key === 'ArrowUp')
+      next = current < 0 ? items.length - 1 : (current - 1 + items.length) % items.length;
+    else if (event.key === 'Home') next = 0;
+    else if (event.key === 'End') next = items.length - 1;
+    if (next === null) return;
+    event.preventDefault();
+    items[next]?.focus();
+  };
   return (
     <aside
       className={`sidebar${collapsed ? ' collapsed' : ''}`}
@@ -147,7 +206,6 @@ export function NotebookSidebar({
           {collapsed ? <PanelLeftOpen size={14} /> : <PanelLeftClose size={14} />}
         </button>
       </div>
-
       <div className="add-cell-group">
         <button
           type="button"
@@ -171,73 +229,39 @@ export function NotebookSidebar({
             >
               <ChevronDown size={13} />
             </button>
-            {addKindOpen && (
-              <div
-                className="cell-kind-menu add-cell-kind-menu"
-                role="menu"
-                aria-label="New cell type"
-              >
-                {CELL_KINDS.map((kind) => (
-                  <button
-                    key={kind}
-                    type="button"
-                    role="menuitem"
-                    onClick={() => {
-                      setAddKindOpen(false);
-                      onAddCellOfKind(kind);
-                    }}
-                  >
-                    <span className={`kind-icon ${kind}`}>
-                      <CellIcon kind={kind} size={12} />
-                    </span>
-                    {CELL_LABELS[kind]}
-                  </button>
-                ))}
-              </div>
-            )}
+            {addKindOpen &&
+              addKindPos &&
+              createPortal(
+                <div
+                  ref={addKindMenuRef}
+                  className="cell-kind-menu add-cell-kind-menu"
+                  role="menu"
+                  aria-label="New cell type"
+                  style={{ top: addKindPos.top, left: addKindPos.left, width: addKindPos.width }}
+                  onKeyDown={navigateAddKindMenu}
+                >
+                  {CELL_KINDS.map((kind) => (
+                    <button
+                      key={kind}
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setAddKindOpen(false);
+                        onAddCellOfKind(kind);
+                      }}
+                    >
+                      <span className={`kind-icon ${kind}`}>
+                        <CellIcon kind={kind} size={12} />
+                      </span>
+                      {CELL_LABELS[kind]}
+                    </button>
+                  ))}
+                </div>,
+                document.body,
+              )}
           </div>
         )}
       </div>
-
-      <section className="side-section">
-        {!collapsed && (
-          <button
-            type="button"
-            className="side-label side-label-toggle"
-            onClick={onToggleRuntimesCollapsed}
-            aria-expanded={!runtimesCollapsed}
-            title={runtimesCollapsed ? 'Show runtimes' : 'Hide runtimes'}
-          >
-            <span>RUNTIMES</span>
-            <span className="side-label-meta">
-              {readyRuntimes}/{runtimes.length} ready
-              {runtimesCollapsed ? <ChevronRight size={11} /> : <ChevronDown size={11} />}
-            </span>
-          </button>
-        )}
-        {(!collapsed ? !runtimesCollapsed : true) && (
-          <div className="runtime-list" role="group" aria-label="Local runtimes">
-            {runtimes.map(({ label, available, tab }) => (
-              <button
-                key={label}
-                type="button"
-                className={`runtime-row ${available ? 'on' : ''}`}
-                title={`${label} ${available ? 'detected' : 'not detected'} · open settings`}
-                aria-label={`${label} ${available ? 'detected' : 'not detected'}`}
-                onClick={() => onOpenSettings(tab)}
-              >
-                <i className={available ? 'dot green' : 'dot'} />
-                {!collapsed && (
-                  <>
-                    <span>{label}</span>
-                    <small>{available ? 'ready' : 'missing'}</small>
-                  </>
-                )}
-              </button>
-            ))}
-          </div>
-        )}
-      </section>
 
       {!collapsed && recentDocs.length > 0 && (
         <section className="side-section">
@@ -261,7 +285,6 @@ export function NotebookSidebar({
           </div>
         </section>
       )}
-
       {!collapsed && (
         <section className="side-section">
           <span className="side-label">OUTLINE</span>
@@ -305,7 +328,6 @@ export function NotebookSidebar({
           </div>
         </section>
       )}
-
       <section className="side-section">
         {!collapsed && <span className="side-label">VIEW</span>}
         <div className="side-actions">
@@ -333,7 +355,6 @@ export function NotebookSidebar({
           </button>
         </div>
       </section>
-
       <section className="side-section">
         {!collapsed && <span className="side-label">WORKSPACE</span>}
         <div className="side-actions">
@@ -387,9 +408,7 @@ export function NotebookSidebar({
           </button>
         </div>
       </section>
-
       <div className="side-spacer" />
-
       {!collapsed && (
         <>
           <button
@@ -402,7 +421,7 @@ export function NotebookSidebar({
             <br />
             <kbd>⌘S</kbd> save · <kbd>⌘O</kbd> open
             <br />
-            <kbd>⇧↵</kbd> run or compile
+            <kbd>⇧↵</kbd> run or compile · <kbd>⌥↵</kbd> toggle view
             <br />
             <kbd>⌘Z</kbd> undo · <kbd>⇧⌘Z</kbd> redo
             <br />

@@ -1114,10 +1114,10 @@ a:focus-visible {
   background: var(--accent-hover);
   border-color: var(--accent-hover);
 }
-.add-cell-kind-menu {
-  left: auto;
-  right: 0;
-  min-width: 180px;
+.cell-kind-menu.add-cell-kind-menu {
+  position: fixed;
+  max-height: min(420px, calc(100vh - 24px));
+  z-index: 1200;
 }
 .sidebar.collapsed .add-cell-group .add-cell-trigger {
   border-radius: 8px;
@@ -1132,35 +1132,6 @@ a:focus-visible {
   font: 500 9px var(--font-mono);
   letter-spacing: 1.4px;
   padding: 0 2px;
-}
-.runtime-list {
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-}
-.runtime-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 6px 8px;
-  border: 1px solid transparent;
-  border-radius: 6px;
-  color: var(--text-muted);
-  font: 500 10px var(--font-sans);
-}
-.runtime-row.on {
-  border-color: var(--border-faint);
-  background: var(--bg-head-nested);
-  color: var(--text-secondary);
-}
-.runtime-row small {
-  margin-left: auto;
-  color: var(--text-hint);
-  font: 8px var(--font-mono);
-  letter-spacing: 0.5px;
-}
-.runtime-row.on small {
-  color: var(--text-pill-on);
 }
 .side-actions {
   display: flex;
@@ -1418,11 +1389,11 @@ a:focus-visible {
   display: inline-flex;
 }
 .cell-menu {
-  position: absolute;
-  right: 0;
-  top: calc(100% + 6px);
-  z-index: 6;
+  position: fixed;
+  z-index: 1200;
   min-width: 160px;
+  max-height: min(420px, calc(100vh - 24px));
+  overflow-y: auto;
   padding: 4px;
   border: 1px solid var(--border-modal);
   border-radius: 8px;
@@ -1792,7 +1763,6 @@ a:focus-visible {
   padding: 0;
 }
 .sidebar.collapsed .side-section,
-.sidebar.collapsed .runtime-list,
 .sidebar.collapsed .side-actions {
   width: 100%;
   align-items: center;
@@ -1800,7 +1770,6 @@ a:focus-visible {
 .sidebar.collapsed .add-cell-trigger {
   padding: 9px 0;
 }
-.sidebar.collapsed .runtime-row,
 .sidebar.collapsed .side-actions button {
   justify-content: center;
   padding: 8px 0;
@@ -1828,17 +1797,6 @@ a:focus-visible {
 .sidebar-resizer:hover {
   background: var(--border-hover);
   opacity: 0.35;
-}
-.runtime-row {
-  appearance: none;
-  width: 100%;
-  background: transparent;
-  text-align: left;
-  cursor: pointer;
-}
-.runtime-row:hover {
-  border-color: var(--border-faint);
-  color: var(--text-strong);
 }
 
 /* Outline */
@@ -2965,21 +2923,6 @@ body.is-holding * {
   font-weight: 600;
   letter-spacing: 0.1px;
 }
-.runtime-row {
-  padding: 6px 8px;
-}
-.runtime-row.on {
-  border-color: transparent;
-  background: transparent;
-  color: var(--text-secondary);
-}
-.runtime-row:hover {
-  border-color: transparent;
-  background: var(--bg-head-nested);
-}
-.runtime-row small {
-  letter-spacing: 0.6px;
-}
 .outline-filter {
   border-color: transparent;
   background: var(--bg-head-nested);
@@ -3681,7 +3624,6 @@ body.is-holding * {
 .command-item:focus-visible,
 .cell-menu button:focus-visible,
 .outline-entry:focus-visible,
-.runtime-row:focus-visible,
 .side-actions button:focus-visible,
 .search-result:focus-visible,
 .output-more:focus-visible,
@@ -3870,16 +3812,14 @@ body.is-holding * {
   opacity: 0.7;
 }
 .cell-kind-menu {
-  position: absolute;
-  top: calc(100% + 4px);
-  left: 0;
-  z-index: 40;
+  position: fixed;
+  z-index: 1200;
   display: flex;
   flex-direction: column;
   gap: 1px;
   min-width: 240px;
-  max-height: 320px;
-  overflow: auto;
+  max-height: min(420px, calc(100vh - 24px));
+  overflow-y: auto;
   padding: 4px;
   border: 1px solid var(--border-modal);
   border-radius: var(--radius-md);
@@ -3968,22 +3908,6 @@ body.is-holding * {
   color: var(--text-strong);
   border-color: var(--border-strong);
 }
-.side-label-toggle {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  width: 100%;
-  cursor: pointer;
-}
-.side-label-meta {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  color: var(--text-hint);
-  font: 500 9px var(--font-sans);
-  letter-spacing: 0;
-  text-transform: none;
-}
 .recent-entry .outline-label {
   overflow: hidden;
   text-overflow: ellipsis;
@@ -4037,6 +3961,120 @@ body.is-holding * {
 /* Printed notebook heading (screen readers keep the topbar title instead) */
 .print-only-title {
   display: none;
+}
+
+/* Seamless math-notebook defaults -------------------------------------- */
+.notebook .preview-card.nested,
+.notebook .output-card.nested {
+  background: transparent;
+  border-top-color: transparent;
+}
+.notebook .preview-card.nested .preview-content {
+  padding: 10px 2px 14px;
+}
+.notebook .output-card.nested {
+  padding: 2px 0 10px;
+}
+.notebook .output-card pre {
+  padding: 6px 2px;
+  background: transparent;
+  border: 0;
+  font: 14px/1.75 var(--font-serif), Georgia, serif;
+  color: var(--text-output);
+}
+.notebook .output-card pre.wrap {
+  white-space: pre-wrap;
+}
+.notebook .output-card .diagnostics,
+.notebook .output-card .raw-output,
+.notebook .output-card .raw-output pre {
+  font-family: var(--font-mono);
+}
+.notebook .output-card .raw-output pre {
+  font-size: 10.5px;
+  line-height: 1.6;
+}
+.notebook .output-image {
+  margin: 8px 0;
+  max-width: 100%;
+  padding: 0;
+  border-radius: 0;
+  background: transparent;
+}
+.notebook .output-latex {
+  padding: 4px 0;
+}
+.notebook .output-html {
+  width: 100%;
+  margin: 8px 0;
+}
+.notebook .output-html-blocked {
+  margin: 8px 0;
+}
+.notebook .cell-card .code-editor {
+  border: 0;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--bg-editor) 72%, transparent);
+  box-shadow: none;
+}
+.notebook .cell-card .code-editor .cm-editor {
+  background: transparent;
+}
+.notebook .cell-footer {
+  background: transparent;
+  border-top: 0;
+  padding-left: 2px;
+  padding-right: 2px;
+}
+.notebook .cell-card.notebook-cell.active {
+  border-left-color: transparent;
+  box-shadow: none;
+}
+.notebook .cell-card.notebook-cell {
+  border-left-color: transparent;
+  padding: 2px 0;
+}
+.notebook .cell-card.notebook-cell:hover {
+  border-color: transparent;
+}
+.notebook .cells {
+  gap: 2px;
+}
+.notebook .cell-insert {
+  opacity: 0;
+}
+.notebook .cell-slot:hover > .cell-insert,
+.notebook .cell-insert:focus-within {
+  opacity: 1;
+}
+
+/* Quiet secondary chrome; keep kind, status, toggle, run visible. */
+.notebook .cell-card .cell-index,
+.notebook .cell-card .preview-tag,
+.notebook .cell-card .elapsed-tag,
+.notebook .cell-card .layout-toggle {
+  opacity: 0;
+  transition: opacity 140ms ease;
+}
+.notebook .cell-card:hover .cell-index,
+.notebook .cell-card:hover .preview-tag,
+.notebook .cell-card:hover .elapsed-tag,
+.notebook .cell-card:hover .layout-toggle,
+.notebook .cell-card:focus-within .cell-index,
+.notebook .cell-card:focus-within .preview-tag,
+.notebook .cell-card:focus-within .elapsed-tag,
+.notebook .cell-card:focus-within .layout-toggle {
+  opacity: 1;
+}
+
+/* Keep errors/diagnostics/raw output monospace. */
+.notebook .output-card.error pre,
+.notebook .output-card .diagnostics pre,
+.notebook .output-card details.raw-output pre {
+  font: 10.5px/1.6 var(--font-mono);
+}
+.notebook .output-card pre .ansi-line {
+  font: inherit;
 }
 
 @media print {
@@ -4158,6 +4196,10 @@ body.is-holding * {
     max-height: none;
     overflow: visible;
     white-space: pre-wrap;
+    font: 10.5px/1.6 var(--font-mono);
+  }
+  .notebook .output-card pre {
+    font: 10.5px/1.6 var(--font-mono);
   }
   .preview-card.nested,
   .output-card.nested {
@@ -4195,6 +4237,14 @@ body.is-holding * {
 }
 
 
+.text-preview {
+  margin: 0;
+  white-space: pre-wrap;
+  font: 14px/1.7 var(--font-serif), Georgia, serif;
+  color: var(--text-editor);
+}
+
+
 /* In reading mode the header fades after a few idle seconds and returns on
    activity. It stays interactive so Run/type/menu remain reachable. */
 .cell-toolbar {
@@ -4214,30 +4264,30 @@ body.is-holding * {
   opacity: 1;
 }
 
-/* Input/Output segmented control, shown during an editing session. */
-.view-toggle {
-  display: inline-flex;
-  border: 1px solid var(--border-button);
+/* One-click input/output toggle (seamless notebook). */
+.view-chip {
+  padding: 3px 8px;
+  border: 1px solid transparent;
   border-radius: 999px;
-  overflow: hidden;
-}
-.view-toggle button {
-  border: none;
   background: transparent;
-  padding: 1px 8px;
-  font-size: 11px;
-  line-height: 18px;
-  color: inherit;
+  color: var(--text-muted);
+  font: 500 10px/1.4 var(--font-sans);
   cursor: pointer;
 }
-.view-toggle button[aria-pressed='true'] {
-  background: var(--accent);
-  color: #fff;
+.view-chip:hover:not(:disabled) {
+  color: var(--text-strong);
+  background: var(--bg-raised);
+  border-color: var(--border-faint);
 }
-.view-toggle button:disabled {
+.view-chip.on {
+  color: var(--text-label);
+}
+.view-chip:disabled {
   opacity: 0.45;
   cursor: default;
 }
+
+
 
 .footer-done {
   border: 1px solid var(--border-button);
